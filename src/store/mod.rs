@@ -460,6 +460,7 @@ pub fn seed_for_test(index: SearchIndex, installed: Vec<InstalledApp>, config: S
     let updates = UpdatesManager::check_updates(&installed, &index);
     bento::shell::init_autostart_for_test(false);
     batch(|| {
+        close_behavior_sig().set(CloseBehaviorState(CloseBehavior::Ask));
         missing_scoop_sig().set(MissingScoopState(false));
         indexing_sig().set(IndexingState(false));
         task_running_sig().set(TaskRunningState(false));
@@ -473,6 +474,11 @@ pub fn seed_for_test(index: SearchIndex, installed: Vec<InstalledApp>, config: S
         updates_sig().set(UpdatesState(updates));
         scoop_config_sig().set(ScoopConfigState(config));
     });
+}
+
+/// Overrides [`close_behavior`] in memory for headless UI tests without writing prefs to disk.
+pub fn set_close_behavior_for_test(behavior: CloseBehavior) {
+    close_behavior_sig().set(CloseBehaviorState(behavior));
 }
 
 // --- Navigation & Filters ---

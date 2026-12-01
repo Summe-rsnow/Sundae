@@ -3,15 +3,25 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use bento::shell::{
+    clear_silent_launch_for_test, has_silent_launch_arg, set_silent_launch_for_test, CloseBehavior,
+    AUTOSTART_SILENT_ARG, DEFAULT_WINDOW_PLACEMENT_KEY,
+};
 use nsh_app_sundae::scoop::config::ScoopConfig;
 use nsh_app_sundae::scoop::installed::{AppInstallStatus, InstalledApp};
 use nsh_app_sundae::scoop::manifest::PackageManifest;
 use nsh_app_sundae::scoop::scanner::SearchIndex;
 use nsh_app_sundae::{shell, store};
 use nsh_base::theme;
+use nsh_core::desktop::{
+    DesktopCommand, MenuItem as DesktopMenuItem, Tray as DesktopTray, WindowMode, WindowPlacement,
+    WindowRequest,
+};
+use nsh_core::platform::{Idiom, Os};
 use nsh_core::prelude::*;
-use nsh_engine::{EngineConfig, Points, Root, Size};
-use nsh_testing::Headless;
+use nsh_core::{Command, EventKind, EventPayload, PayloadValue, ROOT_ID};
+use nsh_engine::{EngineConfig, Environment, Points, Root, Size};
+use nsh_testing::{Headless, MemoryStorage};
 
 fn sample_index() -> SearchIndex {
     SearchIndex::new(vec![
@@ -87,9 +97,17 @@ fn SeededApp() -> impl IntoElement {
     })
 }
 
+fn desktop_env() -> Environment {
+    let mut env = Environment::default();
+    env.os = Os::Windows;
+    env.idiom = Idiom::Desktop;
+    env
+}
+
 fn start_seeded() -> Headless {
     Headless::start(EngineConfig {
         viewport: Size::new(Points(1120.0), Points(720.0)),
+        environment: desktop_env(),
         ..EngineConfig::new(Root::of::<SeededApp>())
     })
     .expect("start seeded Sundae headless")
@@ -99,12 +117,17 @@ fn start_seeded() -> Headless {
 fn real_app_root_mounts_and_opens_about_and_config() -> Result<(), String> {
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(Points(1080.0), Points(720.0)),
+        environment: desktop_env(),
         ..EngineConfig::new(Root::of::<nsh_app_sundae::App>())
     })
     .map_err(|e| e.to_string())?;
 
     app.wait_for("Sundae")?;
     assert!(app.screen().shows(concat!("v", env!("CARGO_PKG_VERSION"))));
+    let win_state = app
+        .window_state("main")?
+        .ok_or_else(|| "missing main window state".to_owned())?;
+    assert!(win_state.visible, "normal startup should show main window");
 
     // Verify title bar right controls: Autostart, Refresh, and Terminal sit left of the theme switcher.
     let layout = app.screen().layout_nodes();
@@ -278,5 +301,263 @@ fn package_detail_and_uninstall_confirm_dialogs_and_terminal_drawer() -> Result<
     app.press("收起")?;
     app.wait_for_gone("任务执行终端", Duration::from_secs(2))?;
 
+    Ok(())
+}
+
+#[component]
+fn SilentSeededApp() -> impl IntoElement {
+    set_silent_launch_for_test(true);
+    store::seed_for_test(sample_index(), sample_installed(), ScoopConfig::default());
+    store::set_close_behavior_for_test(CloseBehavior::Tray);
+    bento::shell::desktop_window("Sundae", 880.0, 600.0, 48.0, || {
+        view()
+            .flex_1()
+            .bg(move || theme().background)
+            .text_color(move || theme().foreground)
+            .child(shell::screen())
+    })
+}
+
+#[component]
+fn NormalAfterClearedSilentApp() -> impl IntoElement {
+    set_silent_launch_for_test(true);
+    clear_silent_launch_for_test();
+    store::seed_for_test(sample_index(), sample_installed(), ScoopConfig::default());
+    bento::shell::desktop_window("Sundae", 880.0, 600.0, 48.0, || {
+        view()
+            .flex_1()
+            .bg(move || theme().background)
+            .text_color(move || theme().foreground)
+            .child(shell::screen())
+    })
+}
+
+fn latest_tray(app: &Headless) -> Option<DesktopTray> {
+    app.screen().commands().iter().rev().find_map(|(_, cmd)| match cmd {
+        Command::Desktop(cmd) => match cmd.as_ref() {
+            DesktopCommand::SetTray(Some(tray)) => Some(tray.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn tray_menu_labels(items: &[DesktopMenuItem], out: &mut Vec<String>) {
+    for item in items {
+        match item {
+            DesktopMenuItem::Action(action) => out.push(action.label.clone()),
+            DesktopMenuItem::Submenu { label, items, .. } => {
+                out.push(label.clone());
+                tray_menu_labels(items, out);
+            }
+            DesktopMenuItem::Separator => {}
+        }
+    }
+}
+
+fn find_tray_menu_id(items: &[DesktopMenuItem], target: &str) -> Option<u32> {
+    for item in items {
+        match item {
+            DesktopMenuItem::Action(action) if action.label == target => return Some(action.id),
+            DesktopMenuItem::Submenu { items, .. } => {
+                if let Some(id) = find_tray_menu_id(items, target) {
+                    return Some(id);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn dispatch_tray_menu(app: &Headless, id: u32) {
+    app.engine().control().dispatch_event(
+        ROOT_ID,
+        EventKind::Menu,
+        EventPayload::Map(vec![("id", PayloadValue::Number(id as f64))]),
+    );
+}
+
+#[test]
+fn silent_autostart_starts_hidden_in_tray_and_restores_on_tray_and_reopen() -> Result<(), String> {
+    assert_eq!(AUTOSTART_SILENT_ARG, "--silent");
+    assert!(has_silent_launch_arg(["Sundae.exe", AUTOSTART_SILENT_ARG]));
+    assert!(has_silent_launch_arg(["Sundae.exe", "--minimized"]));
+    assert!(has_silent_launch_arg(["Sundae.exe", "--tray"]));
+    assert!(!has_silent_launch_arg(["Sundae.exe"]));
+
+    let saved = WindowPlacement::new(
+        WindowMode::Normal,
+        Bounds::new(point(px(140.0), px(90.0)), size(px(1080.0), px(720.0))),
+    );
+    let saved_json = serde_json::to_string(&saved).map_err(|e| e.to_string())?;
+    let storage = MemoryStorage::new([(DEFAULT_WINDOW_PLACEMENT_KEY.to_owned(), saved_json.clone())]);
+
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(1120.0), Points(720.0)),
+        environment: desktop_env(),
+        storage: Some(storage.clone()),
+        ..EngineConfig::new(Root::of::<SilentSeededApp>())
+    })
+    .map_err(|e| e.to_string())?;
+
+    app.idle(Duration::from_millis(200))?;
+
+    let initial_state = app
+        .window_state("main")?
+        .ok_or_else(|| "missing main window state".to_owned())?;
+    assert!(
+        !initial_state.visible,
+        "silent autostart must start hidden without popping up a window"
+    );
+    assert!(
+        !initial_state.focused,
+        "silent autostart must not steal focus"
+    );
+    assert!(
+        !app.screen().shows("Sundae"),
+        "hidden window should not expose visible UI on startup"
+    );
+    assert_eq!(
+        initial_state.placement, saved,
+        "saved window placement should still apply cleanly while hidden"
+    );
+    assert_eq!(
+        storage
+            .entries()
+            .get(DEFAULT_WINDOW_PLACEMENT_KEY)
+            .map(String::as_str),
+        Some(saved_json.as_str()),
+        "starting hidden must not clobber saved window placement"
+    );
+
+    let cmds = app.screen().commands();
+    assert!(
+        cmds.iter().any(|(_, cmd)| matches!(
+            cmd,
+            Command::Desktop(cmd) if matches!(cmd.as_ref(), DesktopCommand::Request(WindowRequest::Hide))
+        )),
+        "expected WindowRequest::Hide on silent launch"
+    );
+    assert!(
+        cmds.iter().any(|(_, cmd)| matches!(
+            cmd,
+            Command::Desktop(cmd) if matches!(cmd.as_ref(), DesktopCommand::Request(WindowRequest::SetPlacement(p)) if *p == saved)
+        )),
+        "expected SetPlacement on startup alongside Hide"
+    );
+
+    let tray = latest_tray(&app).ok_or_else(|| "missing SetTray command on silent launch".to_owned())?;
+    assert!(tray.tooltip.contains("Sundae"));
+    assert_ne!(tray.click, 0);
+    let mut labels = Vec::new();
+    tray_menu_labels(&tray.menu, &mut labels);
+    for expected in [
+        "显示主窗口",
+        "检查软件更新",
+        "关于与检查更新…",
+        "开机自启",
+        "点击关闭按钮时",
+        "退出 Sundae",
+    ] {
+        assert!(
+            labels.iter().any(|l| l == expected),
+            "missing tray menu item `{expected}` in {labels:?}"
+        );
+    }
+
+    // Clicking the tray icon restores, shows, and focuses the window.
+    dispatch_tray_menu(&app, tray.click);
+    app.wait_for("Sundae")?;
+    let restored = app
+        .window_state("main")?
+        .ok_or_else(|| "missing main window state after tray click".to_owned())?;
+    assert!(restored.visible && restored.focused);
+
+    // Pressing close with CloseBehavior::Tray hides back to tray without quitting.
+    app.press_window_close("main")?;
+    assert!(!app.quit());
+    let hidden_again = app
+        .window_state("main")?
+        .ok_or_else(|| "missing main window state after close to tray".to_owned())?;
+    assert!(!hidden_again.visible);
+    assert!(!app.screen().shows("Sundae"));
+
+    // singleInstance reopen restores, shows, and focuses the window.
+    app.reopen()?;
+    app.wait_for("Sundae")?;
+    let reopened = app
+        .window_state("main")?
+        .ok_or_else(|| "missing main window state after reopen".to_owned())?;
+    assert!(reopened.visible && reopened.focused);
+
+    // Close to tray again and open About via tray menu item.
+    app.press_window_close("main")?;
+    let about_id = find_tray_menu_id(&tray.menu, "关于与检查更新…")
+        .ok_or_else(|| "missing about tray menu item id".to_owned())?;
+    dispatch_tray_menu(&app, about_id);
+    app.wait_for("版本更新")?;
+    let about_state = app
+        .window_state("main")?
+        .ok_or_else(|| "missing main window state after tray about".to_owned())?;
+    assert!(about_state.visible && about_state.focused);
+
+    Ok(())
+}
+
+#[test]
+fn normal_launch_starts_visible_even_after_clearing_silent_test_override() -> Result<(), String> {
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(1120.0), Points(720.0)),
+        environment: desktop_env(),
+        ..EngineConfig::new(Root::of::<NormalAfterClearedSilentApp>())
+    })
+    .map_err(|e| e.to_string())?;
+
+    app.wait_for("Sundae")?;
+    let state = app
+        .window_state("main")?
+        .ok_or_else(|| "missing main window state".to_owned())?;
+    assert!(state.visible, "normal launch must start visible");
+    assert!(
+        !app.screen().commands().iter().any(|(_, cmd)| matches!(
+            cmd,
+            Command::Desktop(cmd) if matches!(cmd.as_ref(), DesktopCommand::Request(WindowRequest::Hide))
+        )),
+        "normal launch must not emit WindowRequest::Hide"
+    );
+    Ok(())
+}
+
+#[component]
+fn SilentRealApp() -> impl IntoElement {
+    set_silent_launch_for_test(true);
+    nsh_app_sundae::app()
+}
+
+#[test]
+fn silent_real_app_starts_hidden_in_tray_and_restores_on_reopen() -> Result<(), String> {
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(1080.0), Points(720.0)),
+        environment: desktop_env(),
+        ..EngineConfig::new(Root::of::<SilentRealApp>())
+    })
+    .map_err(|e| e.to_string())?;
+
+    app.idle(Duration::from_millis(200))?;
+
+    let state = app
+        .window_state("main")?
+        .ok_or_else(|| "missing main window state".to_owned())?;
+    assert!(!state.visible, "real App silent launch must start hidden");
+    assert!(!app.screen().shows("Sundae"));
+    assert!(latest_tray(&app).is_some(), "tray must still register while hidden");
+
+    app.reopen()?;
+    app.wait_for("Sundae")?;
+    let reopened = app
+        .window_state("main")?
+        .ok_or_else(|| "missing main window state after reopen".to_owned())?;
+    assert!(reopened.visible && reopened.focused);
     Ok(())
 }
