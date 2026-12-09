@@ -1,10 +1,77 @@
+use base64::Engine;
 use parking_lot::Mutex;
 use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
+
+use crate::scoop::env::ScoopEnv;
+
+const MAX_SCOOP_NAME_LEN: usize = 128;
+const MAX_BUCKET_URL_LEN: usize = 1024;
+
+/// Validates a Scoop package or bucket name against a strict `[A-Za-z0-9._-]` allowlist
+/// (must start with an ASCII alphanumeric character to reject CLI flags and dot-segments).
+pub fn validate_scoop_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name != name.trim() {
+        return Err("名称不能为空或包含首尾空白".to_owned());
+    }
+    if name.len() > MAX_SCOOP_NAME_LEN {
+        return Err(format!("名称长度不能超过 {MAX_SCOOP_NAME_LEN} 个字符"));
+    }
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return Err("名称不能为空".to_owned());
+    };
+    if !first.is_ascii_alphanumeric() {
+        return Err("名称必须以字母或数字开头".to_owned());
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
+        return Err("名称仅允许包含字母、数字、点 (.)、下划线 (_) 和连字符 (-)".to_owned());
+    }
+    Ok(())
+}
+
+/// Validates a Scoop bucket repository URL (`https://`, `git://`, or an existing safe local directory).
+pub fn validate_bucket_url(url: &str) -> Result<(), String> {
+    if url.is_empty() || url != url.trim() {
+        return Err("仓库地址不能为空或包含首尾空白".to_owned());
+    }
+    if url.len() > MAX_BUCKET_URL_LEN {
+        return Err(format!("仓库地址长度不能超过 {MAX_BUCKET_URL_LEN} 个字符"));
+    }
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("仓库地址不能包含空白或控制字符".to_owned());
+    }
+    const FORBIDDEN_CHARS: &[char] = &['\'', '"', '`', '$', ';', '|', '&', '<', '>', '(', ')', '{', '}', '*', '?'];
+    if url.chars().any(|c| FORBIDDEN_CHARS.contains(&c)) {
+        return Err("仓库地址包含不允许的特殊字符".to_owned());
+    }
+
+    if let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("git://"))
+    {
+        if rest.is_empty() || rest.starts_with('/') || rest.starts_with('.') {
+            return Err("仓库 URL 缺少有效的主机名".to_owned());
+        }
+        return Ok(());
+    }
+
+    if url.starts_with("http://") {
+        return Err("出于安全考虑，不支持明文 http:// 仓库地址，请使用 https:// 或 git://".to_owned());
+    }
+
+    let path = Path::new(url);
+    if !url.starts_with('-') && path.is_absolute() && path.is_dir() {
+        return Ok(());
+    }
+
+    Err("仓库地址仅支持 https://、git:// 或已存在的本地绝对目录路径".to_owned())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScoopOp {
@@ -25,6 +92,26 @@ impl ScoopOp {
         Self::Uninstall {
             name: name.into(),
             purge,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            ScoopOp::Install(name)
+            | ScoopOp::Update(name)
+            | ScoopOp::Hold(name)
+            | ScoopOp::Unhold(name)
+            | ScoopOp::BucketRm(name)
+            | ScoopOp::Uninstall { name, .. } => validate_scoop_name(name),
+            ScoopOp::BucketAdd { name, url } => {
+                validate_scoop_name(name)?;
+                if let Some(u) = url {
+                    validate_bucket_url(u)?;
+                }
+                Ok(())
+            }
+            ScoopOp::UpdateAll | ScoopOp::BucketUpdate => Ok(()),
+            ScoopOp::Custom(_) => Ok(()),
         }
     }
 
@@ -73,6 +160,64 @@ impl ScoopOp {
             ScoopOp::BucketRm(name) => format!("移除源 {}", name),
             ScoopOp::BucketUpdate => "同步全部仓库源".to_string(),
             ScoopOp::Custom(args) => args.join(" "),
+        }
+    }
+}
+
+fn ps_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// Encodes a PowerShell script as UTF-16LE Base64 for `-EncodedCommand`.
+pub fn encode_powershell_script(args: &[String]) -> String {
+    let quoted_args: Vec<String> = args.iter().map(|a| ps_single_quote(a)).collect();
+    let script = format!("& scoop {}", quoted_args.join(" "));
+    let utf16_bytes: Vec<u8> = script
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    base64::engine::general_purpose::STANDARD.encode(utf16_bytes)
+}
+
+fn resolve_scoop_ps1() -> Option<PathBuf> {
+    if let Some(ps1) = ScoopEnv::detect().scoop_ps1_path() {
+        return Some(ps1);
+    }
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join("scoop.ps1");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Builds a safe OS [`Command`] for `op` without ever passing `-Command` string evaluation.
+pub fn build_scoop_command(op: &ScoopOp, scoop_ps1: Option<&Path>) -> Result<Option<Command>, String> {
+    op.validate()?;
+    match op {
+        ScoopOp::Custom(args) => {
+            if args.is_empty() {
+                return Ok(None);
+            }
+            let mut cmd = Command::new(&args[0]);
+            if args.len() > 1 {
+                cmd.args(&args[1..]);
+            }
+            Ok(Some(cmd))
+        }
+        _ => {
+            let args = op.to_args();
+            let mut cmd = Command::new("powershell");
+            cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass"]);
+            if let Some(ps1) = scoop_ps1 {
+                cmd.arg("-File").arg(ps1).args(&args);
+            } else {
+                let encoded = encode_powershell_script(&args);
+                cmd.args(["-EncodedCommand", &encoded]);
+            }
+            Ok(Some(cmd))
         }
     }
 }
@@ -161,30 +306,24 @@ impl TaskQueue {
                     false,
                 );
 
-                let mut cmd = match &op {
-                    ScoopOp::Custom(args) => {
-                        if args.is_empty() {
-                            worker_pending.fetch_sub(1, Ordering::SeqCst);
-                            broadcast_status(TaskStatus::Success(op));
-                            continue;
-                        }
-                        let mut c = Command::new(&args[0]);
-                        if args.len() > 1 {
-                            c.args(&args[1..]);
-                        }
-                        c
+                let scoop_ps1 = match &op {
+                    ScoopOp::Custom(_) => None,
+                    _ => resolve_scoop_ps1(),
+                };
+
+                let mut cmd = match build_scoop_command(&op, scoop_ps1.as_deref()) {
+                    Ok(Some(c)) => c,
+                    Ok(None) => {
+                        worker_pending.fetch_sub(1, Ordering::SeqCst);
+                        broadcast_status(TaskStatus::Success(op));
+                        continue;
                     }
-                    _ => {
-                        let mut c = Command::new("powershell");
-                        c.args([
-                            "-NoProfile",
-                            "-ExecutionPolicy",
-                            "Bypass",
-                            "-Command",
-                            "scoop",
-                        ]);
-                        c.args(op.to_args());
-                        c
+                    Err(err_msg) => {
+                        let msg = format!("参数校验失败: {err_msg}");
+                        emit_log(&worker_subscribers, &worker_log_id, msg.clone(), true);
+                        worker_pending.fetch_sub(1, Ordering::SeqCst);
+                        broadcast_status(TaskStatus::Failed { op, error: msg });
+                        continue;
                     }
                 };
 

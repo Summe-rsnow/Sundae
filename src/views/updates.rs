@@ -1,13 +1,14 @@
 //! Updates center view: virtualized list comparing installed versions against
 //! scanned bucket manifests, with one-click per-app update and "Update All".
 
-use nsh_base::theme;
+use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
 
 use crate::scoop::process::ScoopOp;
 use crate::store;
 use crate::ui::{
-    action_busy, action_disabled, action_sm, icons, radius, status_badge, ButtonKind, ValueTone,
+    action_busy, action_disabled, action_sm, focus_ring, icons, radius, status_badge, ButtonKind,
+    ValueTone, MOTION_INSTANT_MS,
 };
 
 pub fn updates_view() -> impl IntoElement {
@@ -103,11 +104,48 @@ pub fn updates_view() -> impl IntoElement {
                     .border_color(move || theme().border)
                     .bg(move || theme().card)
                     .hover(|s| s.bg(move || theme().muted))
+                    .transition_colors()
+                    .duration(move || {
+                        if reduce_motion() {
+                            0.0
+                        } else {
+                            MOTION_INSTANT_MS
+                        }
+                    })
                     .child(
-                        view()
+                        base_button()
                             .flex_1()
                             .min_w(px(0.0))
+                            .items_start()
                             .gap_1()
+                            .rounded(px(4.0))
+                            .focus_visible(focus_ring)
+                            .accessibility_label(move || {
+                                Some(SharedString::from(item.with(|u| {
+                                    u.as_ref()
+                                        .map(|x| {
+                                            format!(
+                                                "查看 {} 更新详情（{} 到 {}）",
+                                                x.name, x.current_version, x.latest_version
+                                            )
+                                        })
+                                        .unwrap_or_default()
+                                })))
+                            })
+                            .on_press(move || {
+                                if let Some(u) = item.get_untracked() {
+                                    if let Some(manifest) =
+                                        store::find_manifest(&u.name, Some(&u.bucket))
+                                    {
+                                        store::open_package_detail(manifest);
+                                    } else {
+                                        store::notices().notify_info(format!(
+                                            "未在当前 Bucket 索引中找到 {} 的清单详情",
+                                            u.name
+                                        ));
+                                    }
+                                }
+                            })
                             .child(
                                 view()
                                     .flex_row()

@@ -1,16 +1,16 @@
 //! Installed applications view: virtualized list of installed Scoop packages with
-//! hold/unhold version lock, directory & manifest launchers (via OS commands, never `open_url`),
+//! hold/unhold version lock, directory & manifest launchers (off UI thread, never `open_url`),
 //! package detail preview, and destructive uninstall confirmation dialog.
 
-use nsh_base::theme;
+use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
 
 use crate::scoop::installed::{open_directory, open_local_file, AppInstallStatus};
 use crate::scoop::process::ScoopOp;
 use crate::store;
 use crate::ui::{
-    action_sm, empty_state, icon_action, icons, radius, search_input, status_badge, ButtonKind,
-    IconKind, ValueTone,
+    action_sm, empty_state, focus_ring, icon_action, icons, radius, search_input, status_badge,
+    ButtonKind, IconKind, ValueTone, MOTION_INSTANT_MS,
 };
 
 pub fn installed_view() -> impl IntoElement {
@@ -82,11 +82,43 @@ pub fn installed_view() -> impl IntoElement {
                     .border_color(move || theme().border)
                     .bg(move || theme().card)
                     .hover(|s| s.bg(move || theme().muted))
+                    .transition_colors()
+                    .duration(move || {
+                        if reduce_motion() {
+                            0.0
+                        } else {
+                            MOTION_INSTANT_MS
+                        }
+                    })
                     .child(
-                        view()
+                        base_button()
                             .flex_1()
                             .min_w(px(0.0))
+                            .items_start()
                             .gap_1()
+                            .rounded(px(4.0))
+                            .focus_visible(focus_ring)
+                            .accessibility_label(move || {
+                                Some(SharedString::from(app.with(|a| {
+                                    a.as_ref()
+                                        .map(|x| format!("查看已安装应用 {} 详情", x.name))
+                                        .unwrap_or_default()
+                                })))
+                            })
+                            .on_press(move || {
+                                if let Some(a) = app.get_untracked() {
+                                    if let Some(manifest) =
+                                        store::find_manifest(&a.name, a.bucket.as_deref())
+                                    {
+                                        store::open_package_detail(manifest);
+                                    } else {
+                                        store::notices().notify_info(format!(
+                                            "未在当前 Bucket 索引中找到 {} 的清单详情",
+                                            a.name
+                                        ));
+                                    }
+                                }
+                            })
                             .child(
                                 view()
                                     .flex_row()
@@ -148,6 +180,7 @@ pub fn installed_view() -> impl IntoElement {
                                             .unwrap_or_default()
                                     })
                                 })
+                                .w_full()
                                 .number_of_lines(1)
                                 .text_xs()
                                 .text_color(move || theme().muted_foreground),
@@ -212,11 +245,24 @@ pub fn installed_view() -> impl IntoElement {
                                             "打开安装目录",
                                             move || {
                                                 if let Some(a) = app.get_untracked() {
-                                                    if let Err(err) = open_directory(&a.path) {
-                                                        store::notices().notify_bad(format!(
-                                                            "无法打开目录：{err}"
-                                                        ));
-                                                    }
+                                                    let dir = a.path.clone();
+                                                    spawn(async move {
+                                                        match blocking(move || open_directory(&dir))
+                                                            .await
+                                                        {
+                                                            Ok(Ok(())) => {}
+                                                            Ok(Err(err)) => {
+                                                                store::notices().notify_bad(
+                                                                    format!("无法打开目录：{err}"),
+                                                                );
+                                                            }
+                                                            Err(err) => {
+                                                                store::notices().notify_bad(
+                                                                    format!("打开目录任务异常：{err}"),
+                                                                );
+                                                            }
+                                                        }
+                                                    });
                                                 }
                                             },
                                         ))
@@ -226,18 +272,39 @@ pub fn installed_view() -> impl IntoElement {
                                             "打开 manifest.json",
                                             move || {
                                                 if let Some(a) = app.get_untracked() {
-                                                    if a.manifest_path.exists() {
-                                                        if let Err(err) =
-                                                            open_local_file(&a.manifest_path)
-                                                        {
-                                                            store::notices().notify_bad(format!(
-                                                                "无法打开清单文件：{err}"
-                                                            ));
+                                                    let manifest_path = a.manifest_path.clone();
+                                                    spawn(async move {
+                                                        let res = blocking(move || {
+                                                            if !manifest_path.exists() {
+                                                                return Ok(false);
+                                                            }
+                                                            open_local_file(&manifest_path)
+                                                                .map(|()| true)
+                                                        })
+                                                        .await;
+                                                        match res {
+                                                            Ok(Ok(true)) => {}
+                                                            Ok(Ok(false)) => {
+                                                                store::notices().notify_warn(
+                                                                    "未找到本地 manifest.json",
+                                                                );
+                                                            }
+                                                            Ok(Err(err)) => {
+                                                                store::notices().notify_bad(
+                                                                    format!(
+                                                                        "无法打开清单文件：{err}"
+                                                                    ),
+                                                                );
+                                                            }
+                                                            Err(err) => {
+                                                                store::notices().notify_bad(
+                                                                    format!(
+                                                                        "打开清单任务异常：{err}"
+                                                                    ),
+                                                                );
+                                                            }
                                                         }
-                                                    } else {
-                                                        store::notices()
-                                                            .notify_warn("未找到本地 manifest.json");
-                                                    }
+                                                    });
                                                 }
                                             },
                                         ))

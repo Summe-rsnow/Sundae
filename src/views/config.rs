@@ -1,19 +1,19 @@
 //! Configuration view: visual editor for `~/.config/scoop/config.json` (proxy presets,
 //! GitHub token, Aria2 acceleration, Scoop mirror/branch, SQLite cache) plus Sundae desktop
-//! preferences (`CloseBehavior`). Uses `bento::ui` switches, fields, and floating Notice toasts.
+//! preferences (`CloseBehavior`). Uses `bento::ui` settings primitives, switches, and fields.
 
-use bento::shell::CloseBehavior;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    action, action_sm, card, icons, radio_option, section_header, status_badge, text_field,
-    toggle_switch, ButtonKind, ValueTone,
+    action, action_sm, card, close_behavior_radio_group, icons, section_title_with_icon,
+    setting_row, status_badge, text_field, toggle_switch, ButtonKind, ValueTone,
 };
 
 pub fn config_view() -> impl IntoElement {
-    let initial = store::scoop_config();
+    let initial = untracked(store::scoop_config);
+    let dirty = signal(false);
     let proxy_input = signal(initial.proxy.unwrap_or_default());
     let token_input = signal(initial.gh_token.unwrap_or_default());
     let repo_input = signal(initial.scoop_repo);
@@ -22,6 +22,21 @@ pub fn config_view() -> impl IntoElement {
     let aria2_split = signal(initial.aria2_split.to_string());
     let sqlite_cache = signal(initial.use_sqlite_cache);
     let ignore_running = signal(initial.ignore_running_processes);
+
+    // Sync asynchronously loaded config from `store::load()` before the user edits fields.
+    effect(move || {
+        let cfg = store::scoop_config();
+        if !dirty.get_untracked() {
+            proxy_input.set(cfg.proxy.unwrap_or_default());
+            token_input.set(cfg.gh_token.unwrap_or_default());
+            repo_input.set(cfg.scoop_repo);
+            branch_input.set(cfg.scoop_branch);
+            aria2_enabled.set(cfg.aria2_enabled);
+            aria2_split.set(cfg.aria2_split.to_string());
+            sqlite_cache.set(cfg.use_sqlite_cache);
+            ignore_running.set(cfg.ignore_running_processes);
+        }
+    });
 
     let save = move || {
         let mut cfg = store::scoop_config();
@@ -59,6 +74,7 @@ pub fn config_view() -> impl IntoElement {
         cfg.use_sqlite_cache = sqlite_cache.get_untracked();
         cfg.ignore_running_processes = ignore_running.get_untracked();
 
+        dirty.set(false);
         store::save_scoop_config(cfg);
     };
 
@@ -119,7 +135,10 @@ pub fn config_view() -> impl IntoElement {
                                         text_field(
                                             move || proxy_input.get(),
                                             "代理地址 (例如 127.0.0.1:7890)",
-                                            move |t| proxy_input.set(t.to_owned()),
+                                            move |t| {
+                                                dirty.set(true);
+                                                proxy_input.set(t.to_owned());
+                                            },
                                         )
                                         .label("Scoop 代理地址"),
                                     )
@@ -131,18 +150,25 @@ pub fn config_view() -> impl IntoElement {
                                             .child(action_sm(
                                                 ButtonKind::Secondary,
                                                 "直连 (none)",
-                                                move || proxy_input.set("none".to_owned()),
+                                                move || {
+                                                    dirty.set(true);
+                                                    proxy_input.set("none".to_owned());
+                                                },
                                             ))
                                             .child(action_sm(
                                                 ButtonKind::Secondary,
                                                 "系统代理 (default)",
-                                                move || proxy_input.set("default".to_owned()),
+                                                move || {
+                                                    dirty.set(true);
+                                                    proxy_input.set("default".to_owned());
+                                                },
                                             ))
                                             .child(action_sm(
                                                 ButtonKind::Secondary,
                                                 "本地 7890 端口",
                                                 move || {
-                                                    proxy_input.set("127.0.0.1:7890".to_owned())
+                                                    dirty.set(true);
+                                                    proxy_input.set("127.0.0.1:7890".to_owned());
                                                 },
                                             )),
                                     ),
@@ -159,7 +185,10 @@ pub fn config_view() -> impl IntoElement {
                                         text_field(
                                             move || token_input.get(),
                                             "ghp_xxxxxxxxxxxx",
-                                            move |t| token_input.set(t.to_owned()),
+                                            move |t| {
+                                                dirty.set(true);
+                                                token_input.set(t.to_owned());
+                                            },
                                         )
                                         .masked(true)
                                         .label("GitHub Token"),
@@ -175,35 +204,19 @@ pub fn config_view() -> impl IntoElement {
                                 icons::ZAP,
                                 "Aria2 多线程下载加速",
                             ))
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .child(
-                                        view()
-                                            .flex_1()
-                                            .gap(px(2.0))
-                                            .child(
-                                                text("启用 Aria2 多连接下载 (aria2-enabled)")
-                                                    .text_sm()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(move || theme().foreground),
-                                            )
-                                            .child(
-                                                text("显著加快从 GitHub Releases 及外部镜像下载大型安装包的速度")
-                                                    .text_xs()
-                                                    .text_color(move || theme().muted_foreground),
-                                            ),
-                                    )
-                                    .child(toggle_switch(
-                                        move || aria2_enabled.get(),
-                                        "启用 Aria2 多线程下载",
-                                        None,
-                                        move |next| aria2_enabled.set(next),
-                                    )),
-                            )
+                            .child(setting_row(
+                                "启用 Aria2 多连接下载 (aria2-enabled)",
+                                "显著加快从 GitHub Releases 及外部镜像下载大型安装包的速度",
+                                toggle_switch(
+                                    move || aria2_enabled.get(),
+                                    "启用 Aria2 多线程下载",
+                                    None,
+                                    move |next| {
+                                        dirty.set(true);
+                                        aria2_enabled.set(next);
+                                    },
+                                ),
+                            ))
                             .child(
                                 view()
                                     .gap_1p5()
@@ -217,7 +230,10 @@ pub fn config_view() -> impl IntoElement {
                                             text_field(
                                                 move || aria2_split.get(),
                                                 "分块并发数 (默认 5)",
-                                                move |t| aria2_split.set(t.to_owned()),
+                                                move |t| {
+                                                    dirty.set(true);
+                                                    aria2_split.set(t.to_owned());
+                                                },
                                             )
                                             .label("Aria2 分块并发数"),
                                         ),
@@ -245,7 +261,10 @@ pub fn config_view() -> impl IntoElement {
                                         text_field(
                                             move || repo_input.get(),
                                             "https://github.com/ScoopInstaller/Scoop",
-                                            move |t| repo_input.set(t.to_owned()),
+                                            move |t| {
+                                                dirty.set(true);
+                                                repo_input.set(t.to_owned());
+                                            },
                                         )
                                         .label("Scoop 仓库地址"),
                                     )
@@ -257,20 +276,22 @@ pub fn config_view() -> impl IntoElement {
                                                 ButtonKind::Secondary,
                                                 "官方 GitHub 原版",
                                                 move || {
+                                                    dirty.set(true);
                                                     repo_input.set(
                                                         "https://github.com/ScoopInstaller/Scoop"
                                                             .to_owned(),
-                                                    )
+                                                    );
                                                 },
                                             ))
                                             .child(action_sm(
                                                 ButtonKind::Secondary,
                                                 "Gitee 镜像加速",
                                                 move || {
+                                                    dirty.set(true);
                                                     repo_input.set(
                                                         "https://gitee.com/scoop-installer/scoop"
                                                             .to_owned(),
-                                                    )
+                                                    );
                                                 },
                                             )),
                                     ),
@@ -293,7 +314,10 @@ pub fn config_view() -> impl IntoElement {
                                                     text_field(
                                                         move || branch_input.get(),
                                                         "master",
-                                                        move |t| branch_input.set(t.to_owned()),
+                                                        move |t| {
+                                                            dirty.set(true);
+                                                            branch_input.set(t.to_owned());
+                                                        },
                                                     )
                                                     .label("Scoop 分支"),
                                                 ),
@@ -301,12 +325,18 @@ pub fn config_view() -> impl IntoElement {
                                             .child(action_sm(
                                                 ButtonKind::Secondary,
                                                 "master (稳定)",
-                                                move || branch_input.set("master".to_owned()),
+                                                move || {
+                                                    dirty.set(true);
+                                                    branch_input.set("master".to_owned());
+                                                },
                                             ))
                                             .child(action_sm(
                                                 ButtonKind::Secondary,
                                                 "develop (预览)",
-                                                move || branch_input.set("develop".to_owned()),
+                                                move || {
+                                                    dirty.set(true);
+                                                    branch_input.set("develop".to_owned());
+                                                },
                                             )),
                                     ),
                             ),
@@ -320,64 +350,32 @@ pub fn config_view() -> impl IntoElement {
                                 icons::SLIDERS,
                                 "高级与兼容性选项",
                             ))
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .child(
-                                        view()
-                                            .flex_1()
-                                            .gap(px(2.0))
-                                            .child(
-                                                text("启用 SQLite 数据库缓存 (use_sqlite_cache)")
-                                                    .text_sm()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(move || theme().foreground),
-                                            )
-                                            .child(
-                                                text("加速命令行 scoop search 与 shim 索引查询")
-                                                    .text_xs()
-                                                    .text_color(move || theme().muted_foreground),
-                                            ),
-                                    )
-                                    .child(toggle_switch(
-                                        move || sqlite_cache.get(),
-                                        "启用 SQLite 缓存",
-                                        None,
-                                        move |next| sqlite_cache.set(next),
-                                    )),
-                            )
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .child(
-                                        view()
-                                            .flex_1()
-                                            .gap(px(2.0))
-                                            .child(
-                                                text("忽略运行中进程 (ignore_running_processes)")
-                                                    .text_sm()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(move || theme().foreground),
-                                            )
-                                            .child(
-                                                text("目标应用正在运行时不阻止更新或卸载流程")
-                                                    .text_xs()
-                                                    .text_color(move || theme().muted_foreground),
-                                            ),
-                                    )
-                                    .child(toggle_switch(
-                                        move || ignore_running.get(),
-                                        "忽略运行中进程",
-                                        None,
-                                        move |next| ignore_running.set(next),
-                                    )),
-                            ),
+                            .child(setting_row(
+                                "启用 SQLite 数据库缓存 (use_sqlite_cache)",
+                                "加速命令行 scoop search 与 shim 索引查询",
+                                toggle_switch(
+                                    move || sqlite_cache.get(),
+                                    "启用 SQLite 缓存",
+                                    None,
+                                    move |next| {
+                                        dirty.set(true);
+                                        sqlite_cache.set(next);
+                                    },
+                                ),
+                            ))
+                            .child(setting_row(
+                                "忽略运行中进程 (ignore_running_processes)",
+                                "目标应用正在运行时不阻止更新或卸载流程",
+                                toggle_switch(
+                                    move || ignore_running.get(),
+                                    "忽略运行中进程",
+                                    None,
+                                    move |next| {
+                                        dirty.set(true);
+                                        ignore_running.set(next);
+                                    },
+                                ),
+                            )),
                     )
                     .child(
                         // Section 5: Sundae Desktop Preferences (CloseBehavior)
@@ -393,41 +391,11 @@ pub fn config_view() -> impl IntoElement {
                                     .text_xs()
                                     .text_color(move || theme().muted_foreground),
                             )
-                            .child(
-                                view()
-                                    .gap_2()
-                                    .child(radio_option(
-                                        move || store::close_behavior() == CloseBehavior::Ask,
-                                        CloseBehavior::Ask.label(),
-                                        "关闭窗口时弹出确认框，自由选择最小化到托盘或退出",
-                                        "每次询问",
-                                        || store::set_close_behavior(CloseBehavior::Ask),
-                                    ))
-                                    .child(radio_option(
-                                        move || store::close_behavior() == CloseBehavior::Tray,
-                                        CloseBehavior::Tray.label(),
-                                        "隐藏主窗口并驻留系统托盘，适合后台继续执行 Scoop 任务",
-                                        "最小化到托盘",
-                                        || store::set_close_behavior(CloseBehavior::Tray),
-                                    ))
-                                    .child(radio_option(
-                                        move || store::close_behavior() == CloseBehavior::Exit,
-                                        CloseBehavior::Exit.label(),
-                                        "直接退出 Sundae 主程序与托盘图标",
-                                        "直接退出应用",
-                                        || store::set_close_behavior(CloseBehavior::Exit),
-                                    )),
-                            ),
+                            .child(close_behavior_radio_group(
+                                store::close_behavior,
+                                store::set_close_behavior,
+                            )),
                     ),
             ),
         )
-}
-
-fn section_title_with_icon(icon_markup: &'static str, title: &'static str) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .child(icons::svg_icon(icon_markup, 16.0, move || theme().primary))
-        .child(section_header(title))
 }

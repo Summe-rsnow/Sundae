@@ -130,3 +130,21 @@ fn test_installed_scanning_and_update_detection() {
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_set_hold_flag_surfaces_missing_and_corrupt_errors() {
+    let temp_dir = std::env::temp_dir().join("sundae_test_hold_errors");
+    let _ = fs::remove_dir_all(&temp_dir);
+
+    let missing_err = InstalledManager::set_hold_flag(&temp_dir.join("missing"), true)
+        .expect_err("missing app dir must return NotFound error");
+    assert_eq!(missing_err.kind(), std::io::ErrorKind::NotFound);
+
+    fs::create_dir_all(&temp_dir).unwrap();
+    fs::write(temp_dir.join("install.json"), "{ invalid json").unwrap();
+    let parse_err = InstalledManager::set_hold_flag(&temp_dir, true)
+        .expect_err("malformed install.json must return InvalidData error");
+    assert_eq!(parse_err.kind(), std::io::ErrorKind::InvalidData);
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}

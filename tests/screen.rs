@@ -561,3 +561,76 @@ fn silent_real_app_starts_hidden_in_tray_and_restores_on_reopen() -> Result<(), 
     assert!(reopened.visible && reopened.focused);
     Ok(())
 }
+
+#[test]
+fn bucket_form_rejects_injection_and_config_updates_close_behavior() -> Result<(), String> {
+    let mut app = start_seeded();
+    app.wait_for("探索软件")?;
+
+    // Navigate to Buckets and test validation guards before enqueueing.
+    app.press("label:仓库源")?;
+    app.wait_for("添加自定义第三方仓库源")?;
+
+    // Valid name + insecure http:// URL -> rejected cleanly.
+    app.type_text("label:自定义仓库源名称", "dorado")?;
+    app.type_text("label:自定义仓库 Git 地址", "http://evil.example/dorado")?;
+    app.press("添加源")?;
+    app.wait_for("仓库地址无效：出于安全考虑，不支持明文 http:// 仓库地址，请使用 https:// 或 git://")?;
+    assert!(!app.screen().shows("任务执行终端"));
+
+    // Append injection chars to bucket name -> rejected before enqueueing.
+    app.type_text("label:自定义仓库源名称", ";calc")?;
+    app.press("添加源")?;
+    app.wait_for("仓库源名称无效：名称仅允许包含字母、数字、点 (.)、下划线 (_) 和连字符 (-)")?;
+    assert!(!app.screen().shows("任务执行终端"));
+
+    // Navigate to Installed & Updates and verify keyboard-focusable row detail triggers work.
+    app.press("label:已安装")?;
+    app.wait_for("已安装应用")?;
+    app.press("label:查看已安装应用 git 详情")?;
+    app.wait_for("scoop install main/git")?;
+    app.press("关闭")?;
+    app.wait_for_gone("scoop install main/git", Duration::from_secs(2))?;
+
+    app.press("label:更新中心")?;
+    app.wait_for("更新中心")?;
+    app.press("label:查看 git 更新详情（2.44.0 到 2.46.0）")?;
+    app.wait_for("scoop install main/git")?;
+    app.press("关闭")?;
+    app.wait_for_gone("scoop install main/git", Duration::from_secs(2))?;
+
+    // Navigate to Config and test Bento close_behavior_radio_group (Tray hides window on close).
+    app.press("label:选项配置")?;
+    app.wait_for("Sundae 窗口与托盘行为")?;
+    app.press("label:最小化到托盘")?;
+    app.idle(Duration::from_millis(50))?;
+    app.press_window_close("main")?;
+    assert!(!app.quit());
+    let hidden = app
+        .window_state("main")?
+        .ok_or_else(|| "missing main window state after close to tray".to_owned())?;
+    assert!(!hidden.visible, "CloseBehavior::Tray should hide window on close");
+
+    Ok(())
+}
+
+#[test]
+fn reduced_motion_mode_renders_all_views_cleanly() -> Result<(), String> {
+    let mut env = desktop_env();
+    env.reduce_motion = true;
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(1120.0), Points(720.0)),
+        environment: env,
+        ..EngineConfig::new(Root::of::<SeededApp>())
+    })
+    .map_err(|e| e.to_string())?;
+
+    app.wait_for("探索软件")?;
+    app.press("label:已安装")?;
+    app.wait_for("已安装应用")?;
+    app.press("label:更新中心")?;
+    app.wait_for("更新中心")?;
+    app.press("label:切换终端抽屉")?;
+    app.wait_for("任务执行终端")?;
+    Ok(())
+}

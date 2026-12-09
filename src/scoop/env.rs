@@ -52,4 +52,17 @@ impl ScoopEnv {
     pub fn persist_dir(&self) -> PathBuf {
         self.root.join("persist")
     }
+
+    /// Resolves the local `scoop.ps1` entrypoint if present under this Scoop root.
+    pub fn scoop_ps1_path(&self) -> Option<PathBuf> {
+        let candidates = [
+            self.apps_dir()
+                .join("scoop")
+                .join("current")
+                .join("bin")
+                .join("scoop.ps1"),
+            self.shims_dir().join("scoop.ps1"),
+        ];
+        candidates.into_iter().find(|p| p.is_file())
+    }
 }

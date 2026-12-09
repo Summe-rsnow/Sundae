@@ -218,24 +218,37 @@ impl InstalledManager {
 
     /// Updates `hold` inside local `scoop-install.json` / `install.json` for immediate feedback.
     pub fn set_hold_flag(app_path: &Path, hold: bool) -> std::io::Result<bool> {
+        if !app_path.exists() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("应用目录不存在: {}", app_path.display()),
+            ));
+        }
         let mut updated = false;
         for fname in &["scoop-install.json", "install.json"] {
             let p = app_path.join(fname);
             if p.exists() {
-                if let Ok(content) = fs::read_to_string(&p) {
-                    if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&content) {
-                        if let Some(obj) = val.as_object_mut() {
-                            if hold {
-                                obj.insert("hold".to_string(), serde_json::Value::Bool(true));
-                            } else {
-                                obj.remove("hold");
-                            }
-                            if let Ok(serialized) = serde_json::to_string_pretty(&obj) {
-                                fs::write(&p, serialized)?;
-                                updated = true;
-                            }
-                        }
+                let content = fs::read_to_string(&p)?;
+                let mut val: serde_json::Value = serde_json::from_str(&content).map_err(|e| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("解析 {} 失败: {e}", p.display()),
+                    )
+                })?;
+                if let Some(obj) = val.as_object_mut() {
+                    if hold {
+                        obj.insert("hold".to_string(), serde_json::Value::Bool(true));
+                    } else {
+                        obj.remove("hold");
                     }
+                    let serialized = serde_json::to_string_pretty(&obj).map_err(|e| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            format!("序列化 {} 失败: {e}", p.display()),
+                        )
+                    })?;
+                    fs::write(&p, serialized)?;
+                    updated = true;
                 }
             }
         }

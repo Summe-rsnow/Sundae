@@ -6,11 +6,11 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::scoop::process::ScoopOp;
+use crate::scoop::process::{validate_bucket_url, validate_scoop_name, ScoopOp};
 use crate::store;
 use crate::ui::{
-    action, action_busy, action_sm, card, icons, section_header, status_badge, text_field,
-    ButtonKind, ValueTone,
+    action, action_busy, action_sm, card, focus_ring, icons, section_header, status_badge,
+    text_field, ButtonKind, ValueTone,
 };
 
 const POPULAR_BUCKETS: &[(&str, &str)] = &[
@@ -240,7 +240,8 @@ pub fn buckets_view() -> impl IntoElement {
                                                 "源名称 (如 dorado)",
                                                 move |t| new_bucket_name.set(t.to_owned()),
                                             )
-                                            .label("自定义仓库源名称"),
+                                            .label("自定义仓库源名称")
+                                            .focus_visible(focus_ring),
                                         ),
                                     )
                                     .child(
@@ -250,7 +251,8 @@ pub fn buckets_view() -> impl IntoElement {
                                                 "Git 仓库地址 (可选，https://...)",
                                                 move |t| new_bucket_url.set(t.to_owned()),
                                             )
-                                            .label("自定义仓库 Git 地址"),
+                                            .label("自定义仓库 Git 地址")
+                                            .focus_visible(focus_ring),
                                         ),
                                     )
                                     .child(action(ButtonKind::Primary, "添加源", move || {
@@ -262,9 +264,24 @@ pub fn buckets_view() -> impl IntoElement {
                                             store::notices().notify_warn("请先输入仓库源名称");
                                             return;
                                         }
+                                        if let Err(err) = validate_scoop_name(&name) {
+                                            store::notices()
+                                                .notify_bad(format!("仓库源名称无效：{err}"));
+                                            return;
+                                        }
+                                        let validated_url = if url.is_empty() {
+                                            None
+                                        } else {
+                                            if let Err(err) = validate_bucket_url(&url) {
+                                                store::notices()
+                                                    .notify_bad(format!("仓库地址无效：{err}"));
+                                                return;
+                                            }
+                                            Some(url)
+                                        };
                                         store::enqueue_op(ScoopOp::BucketAdd {
                                             name,
-                                            url: if url.is_empty() { None } else { Some(url) },
+                                            url: validated_url,
                                         });
                                         new_bucket_name.set(String::new());
                                         new_bucket_url.set(String::new());

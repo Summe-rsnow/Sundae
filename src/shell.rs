@@ -293,9 +293,15 @@ fn sidebar() -> impl IntoElement {
                     }
                 })
                 .hover(|s| s.bg(move || theme().accent))
-                .active(|s| s.scale(0.98))
                 .transition_transform()
-                .duration(MOTION_FAST_MS)
+                .duration(move || {
+                    if reduce_motion() {
+                        0.0
+                    } else {
+                        MOTION_FAST_MS
+                    }
+                })
+                .when(!reduce_motion(), |b| b.active(|s| s.scale(0.98)))
                 .focus_visible(focus_ring)
                 .child(
                     view()
@@ -441,8 +447,10 @@ fn missing_scoop_view() -> impl IntoElement {
                                 .text_color(move || theme().foreground),
                         )
                         .child(crate::ui::action_sm(ButtonKind::Secondary, "复制安装命令", || {
-                            let _ = set_clipboard("irm get.scoop.sh | iex");
-                            store::notices().notify_ok("已复制 Scoop 安装命令");
+                            store::copy_to_clipboard(
+                                "irm get.scoop.sh | iex",
+                                "已复制 Scoop 安装命令",
+                            );
                         })),
                 )
                 .child(action_busy(
