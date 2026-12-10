@@ -204,12 +204,20 @@ fn test_task_queue_execution_and_status() {
 
     let log_rx = queue.subscribe_logs();
     let status_rx = queue.subscribe_status();
-    queue.enqueue(ScoopOp::Custom(vec![
+    #[cfg(windows)]
+    let custom_args = vec![
         "cmd.exe".into(),
         "/c".into(),
         "echo".into(),
         "hello_sundae".into(),
-    ]));
+    ];
+    #[cfg(not(windows))]
+    let custom_args = vec![
+        "sh".into(),
+        "-c".into(),
+        "echo hello_sundae".into(),
+    ];
+    queue.enqueue(ScoopOp::Custom(custom_args));
 
     let mut received_hello = false;
     let mut received_success = false;
