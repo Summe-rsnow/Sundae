@@ -2,18 +2,20 @@
 //! hold/unhold version lock, directory & manifest launchers (off UI thread, never `open_url`),
 //! package detail preview, and destructive uninstall confirmation dialog.
 
-use nsh_base::{button as base_button, theme};
+use bento::motion::{effective_duration_for, MotionToken};
+use nsh_base::button as base_button;
 use nsh_core::prelude::*;
 
 use crate::scoop::installed::{open_directory, open_local_file, AppInstallStatus};
 use crate::scoop::process::ScoopOp;
 use crate::store;
 use crate::ui::{
-    action_sm, empty_state, focus_ring, icon_action, icons, radius, search_input, status_badge,
-    ButtonKind, IconKind, ValueTone, MOTION_INSTANT_MS,
+    action_sm, border_color, empty_state, focus_ring, icon_action, icons, radius_tier,
+    status_badge, sundae_search_input, surface_color, text_color_role, BorderRole, ButtonKind,
+    IconKind, RadiusTier, SurfaceRole, TextRole, ValueTone,
 };
 
-pub fn installed_view() -> impl IntoElement {
+pub fn installed_view(search_input_ref: ElementRef) -> impl IntoElement {
     let apps = computed(store::filtered_installed_apps);
 
     view()
@@ -38,7 +40,7 @@ pub fn installed_view() -> impl IntoElement {
                                 .role(AccessibilityRole::Header)
                                 .text_lg()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || theme().foreground),
+                                .text_color(move || text_color_role(TextRole::Primary)),
                         )
                         .child(status_badge(
                             move || format!("共 {} 个", store::installed_count()),
@@ -46,7 +48,8 @@ pub fn installed_view() -> impl IntoElement {
                         )),
                 )
                 .child(
-                    view().w(px(280.0)).child(search_input(
+                    view().w(px(280.0)).child(sundae_search_input(
+                        search_input_ref,
                         store::installed_filter,
                         "过滤已安装应用…",
                         "过滤已安装应用",
@@ -56,8 +59,8 @@ pub fn installed_view() -> impl IntoElement {
                 ),
         )
         .child(
-            // Virtualized installed apps list (zero per-row local signals)
-            virtual_list(move || apps.with(Vec::len), move |at| {
+            // Virtualized installed apps list (zero per-row local signals, Motion 2.0 `H` hover)
+            list(move || apps.with(Vec::len), move |at| {
                 let app = computed(move || apps.with(|list| list.get(at.index()).cloned()));
                 let status = computed(move || {
                     app.with(|a| {
@@ -77,26 +80,20 @@ pub fn installed_view() -> impl IntoElement {
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .rounded(radius)
+                    .rounded(move || radius_tier(RadiusTier::Lg))
                     .border_1()
-                    .border_color(move || theme().border)
-                    .bg(move || theme().card)
-                    .hover(|s| s.bg(move || theme().muted))
+                    .border_color(move || border_color(BorderRole::Subtle))
+                    .bg(move || surface_color(SurfaceRole::Raised))
+                    .hover(|s| s.bg(move || surface_color(SurfaceRole::Inset)))
                     .transition_colors()
-                    .duration(move || {
-                        if reduce_motion() {
-                            0.0
-                        } else {
-                            MOTION_INSTANT_MS
-                        }
-                    })
+                    .duration(move || effective_duration_for(MotionToken::Hover))
                     .child(
                         base_button()
                             .flex_1()
                             .min_w(px(0.0))
                             .items_start()
                             .gap_1()
-                            .rounded(px(4.0))
+                            .rounded(move || radius_tier(RadiusTier::Sm))
                             .focus_visible(focus_ring)
                             .accessibility_label(move || {
                                 Some(SharedString::from(app.with(|a| {
@@ -134,7 +131,7 @@ pub fn installed_view() -> impl IntoElement {
                                         })
                                         .text_sm()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || theme().foreground),
+                                        .text_color(move || text_color_role(TextRole::Primary)),
                                     )
                                     .child(status_badge(
                                         move || {
@@ -183,7 +180,7 @@ pub fn installed_view() -> impl IntoElement {
                                 .w_full()
                                 .number_of_lines(1)
                                 .text_xs()
-                                .text_color(move || theme().muted_foreground),
+                                .text_color(move || text_color_role(TextRole::Secondary)),
                             ),
                     )
                     .child(
@@ -331,6 +328,7 @@ pub fn installed_view() -> impl IntoElement {
                 "暂无匹配的已安装应用",
                 "你可以前往「探索」视图快速搜索并安装 Scoop 应用",
             ))
+            .test_id("installed-list")
             .flex_1(),
         )
 }

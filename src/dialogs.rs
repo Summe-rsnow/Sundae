@@ -4,15 +4,15 @@
 //! - `confirm_remove_bucket_overlay`: Destructive confirmation before `scoop bucket rm`
 //! - `package_detail_overlay`: Full Manifest viewer with homepage link, shims, notes & copy CTA
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::scoop::manifest::PackageManifest;
 use crate::scoop::process::ScoopOp;
 use crate::store;
 use crate::ui::{
-    action, action_sm, checkbox, confirm_dialog, divider, external_link, meta_row, modal_dialog,
-    radius, status_badge, ButtonKind, ValueTone,
+    action, action_sm, border_color, checkbox, confirm_dialog, divider, external_link, meta_row,
+    modal_dialog, mono_font, radius_tier, status_badge, surface_color, text_color_role, BorderRole,
+    ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone,
 };
 
 /// Shared Bento About & GitHub Releases update checker dialog.
@@ -37,10 +37,10 @@ pub fn confirm_uninstall_overlay() -> impl IntoElement {
             let target_for_confirm = target.clone();
             let extra = view()
                 .p_3()
-                .rounded(radius)
+                .rounded(move || radius_tier(RadiusTier::Md))
                 .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().muted)
+                .border_color(move || border_color(BorderRole::Subtle))
+                .bg(move || surface_color(SurfaceRole::Inset))
                 .child(checkbox(
                     move || purge.get(),
                     || false,
@@ -139,13 +139,15 @@ fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
                     .child(
                         view()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(
                                 text(pkg.name.clone())
+                                    .role(AccessibilityRole::Header)
                                     .text_lg()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || theme().foreground),
+                                    .text_color(move || text_color_role(TextRole::Primary)),
                             )
                             .child(status_badge(pkg.bucket.clone(), ValueTone::Info))
                             .child(status_badge(format!("v{}", pkg.version), ValueTone::Neutral))
@@ -157,7 +159,7 @@ fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
                     .child(
                         text(pkg.display_description().to_owned())
                             .text_xs()
-                            .text_color(move || theme().muted_foreground),
+                            .text_color(move || text_color_role(TextRole::Secondary)),
                     ),
             )
             .child(
@@ -165,10 +167,10 @@ fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
                 view()
                     .p_3()
                     .gap_2()
-                    .rounded(radius)
+                    .rounded(move || radius_tier(RadiusTier::Md))
                     .border_1()
-                    .border_color(move || theme().border)
-                    .bg(move || theme().muted)
+                    .border_color(move || border_color(BorderRole::Subtle))
+                    .bg(move || surface_color(SurfaceRole::Inset))
                     .child(meta_row(
                         "开源协议",
                         match &pkg.license_url {
@@ -179,19 +181,17 @@ fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
                             .into_element(),
                             None => text(pkg.license.clone())
                                 .text_xs()
-                                .text_color(move || theme().foreground)
+                                .text_color(move || text_color_role(TextRole::Primary))
                                 .into_element(),
                         },
                     ))
                     .child(meta_row(
                         "项目主页",
                         match homepage {
-                            Some(url) => {
-                                external_link(url.clone(), Some(url)).into_element()
-                            }
+                            Some(url) => external_link(url.clone(), Some(url)).into_element(),
                             None => text("未提供")
                                 .text_xs()
-                                .text_color(move || theme().muted_foreground)
+                                .text_color(move || text_color_role(TextRole::Secondary))
                                 .into_element(),
                         },
                     ))
@@ -208,8 +208,8 @@ fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
                                     .min_w(px(0.0))
                                     .number_of_lines(1)
                                     .text_xs()
-                                    .font_family(crate::ui::mono_font)
-                                    .text_color(move || theme().foreground),
+                                    .font_family(mono_font)
+                                    .text_color(move || text_color_role(TextRole::Primary)),
                             )
                             .child(action_sm(ButtonKind::Secondary, "复制命令", move || {
                                 store::copy_to_clipboard(
@@ -234,7 +234,9 @@ fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
                                             text("可执行命令 (Shims)")
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .text_color(move || theme().muted_foreground),
+                                                .text_color(move || {
+                                                    text_color_role(TextRole::Secondary)
+                                                }),
                                         )
                                         .child(
                                             view()
@@ -245,16 +247,24 @@ fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
                                                     view()
                                                         .px_2()
                                                         .py(px(2.0))
-                                                        .rounded(px(6.0))
+                                                        .rounded(move || {
+                                                            radius_tier(RadiusTier::Sm)
+                                                        })
                                                         .border_1()
-                                                        .border_color(move || theme().border)
-                                                        .bg(move || theme().background)
+                                                        .border_color(move || {
+                                                            border_color(BorderRole::Subtle)
+                                                        })
+                                                        .bg(move || {
+                                                            surface_color(SurfaceRole::Base)
+                                                        })
                                                         .child(
                                                             text(bin.clone())
                                                                 .text_xs()
-                                                                .font_family(crate::ui::mono_font)
+                                                                .font_family(mono_font)
                                                                 .text_color(move || {
-                                                                    theme().foreground
+                                                                    text_color_role(
+                                                                        TextRole::Primary,
+                                                                    )
                                                                 }),
                                                         )
                                                 })),
@@ -269,12 +279,16 @@ fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
                                             text("前置依赖 (Depends)")
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .text_color(move || theme().muted_foreground),
+                                                .text_color(move || {
+                                                    text_color_role(TextRole::Secondary)
+                                                }),
                                         )
                                         .child(
                                             text(pkg.depends.join(", "))
                                                 .text_xs()
-                                                .text_color(move || theme().foreground),
+                                                .text_color(move || {
+                                                    text_color_role(TextRole::Primary)
+                                                }),
                                         ),
                                 )
                             })
@@ -283,20 +297,26 @@ fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
                                     view()
                                         .p_3()
                                         .gap_1()
-                                        .rounded(radius)
+                                        .rounded(move || radius_tier(RadiusTier::Md))
                                         .border_1()
-                                        .border_color(move || theme().border)
-                                        .bg(move || theme().background)
+                                        .border_color(move || {
+                                            ValueTone::Warn.color().opacity(0.35)
+                                        })
+                                        .bg(move || ValueTone::Warn.surface_color())
                                         .child(
                                             text("安装说明 (Notes)")
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .text_color(move || ValueTone::Warn.color()),
+                                                .text_color(move || {
+                                                    ValueTone::Warn.foreground_color()
+                                                }),
                                         )
                                         .child(
                                             text(pkg.notes.join("\n"))
                                                 .text_xs()
-                                                .text_color(move || theme().muted_foreground),
+                                                .text_color(move || {
+                                                    text_color_role(TextRole::Secondary)
+                                                }),
                                         ),
                                 )
                             }),

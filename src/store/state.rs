@@ -50,6 +50,12 @@ impl Default for EnvState {
 pub(super) struct ActiveRoute(pub(super) Route);
 
 #[derive(Default, Clone, PartialEq)]
+pub(super) struct RouteHistory(pub(super) Vec<Route>);
+
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct PendingSearchFocus(pub(super) bool);
+
+#[derive(Default, Clone, PartialEq)]
 pub(super) struct DiscoverQuery(pub(super) String);
 
 #[derive(Default, Clone, PartialEq)]
@@ -104,6 +110,9 @@ pub(super) struct TerminalOpenState(pub(super) bool);
 pub(super) struct LogListState(pub(super) Vec<LogLine>);
 
 #[derive(Default, Clone, PartialEq)]
+pub(super) struct LogSeqState(pub(super) u64);
+
+#[derive(Default, Clone, PartialEq)]
 pub(super) struct ScoopConfigState(pub(super) ScoopConfig);
 
 #[derive(Default, Clone, PartialEq)]
@@ -144,6 +153,12 @@ pub(super) fn env_sig() -> Signal<EnvState> {
 }
 pub(super) fn route_sig() -> Signal<ActiveRoute> {
     global::<ActiveRoute>()
+}
+pub(super) fn route_history_sig() -> Signal<RouteHistory> {
+    global::<RouteHistory>()
+}
+pub(super) fn pending_search_focus_sig() -> Signal<PendingSearchFocus> {
+    global::<PendingSearchFocus>()
 }
 pub(super) fn discover_query_sig() -> Signal<DiscoverQuery> {
     global::<DiscoverQuery>()
@@ -198,6 +213,9 @@ pub(super) fn terminal_open_sig() -> Signal<TerminalOpenState> {
 }
 pub(super) fn logs_sig() -> Signal<LogListState> {
     global::<LogListState>()
+}
+pub(super) fn log_seq_sig() -> Signal<LogSeqState> {
+    global::<LogSeqState>()
 }
 pub(super) fn scoop_config_sig() -> Signal<ScoopConfigState> {
     global::<ScoopConfigState>()

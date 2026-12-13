@@ -11,11 +11,11 @@ use crate::scoop::updates::AppUpdate;
 
 use super::state::{
     about_open_sig, bucket_filter_sig, close_behavior_sig, detail_target_sig, discover_query_sig,
-    env_sig, index_sig, indexing_sig, installed_query_sig, installed_sig, logs_sig,
-    missing_scoop_sig, pending_count_sig, remove_bucket_target_sig, route_sig, running_label_sig,
-    scoop_config_sig, task_batch_completed_sig, task_batch_total_sig, task_error_flash_sig,
-    task_running_sig, terminal_open_sig, theme_mode_sig, uninstall_target_sig, update_status_sig,
-    updates_sig, Route, TaskbarProgress,
+    env_sig, index_sig, indexing_sig, installed_query_sig, installed_sig, log_seq_sig, logs_sig,
+    missing_scoop_sig, pending_count_sig, pending_search_focus_sig, remove_bucket_target_sig,
+    route_sig, running_label_sig, scoop_config_sig, task_batch_completed_sig, task_batch_total_sig,
+    task_error_flash_sig, task_running_sig, terminal_open_sig, theme_mode_sig,
+    uninstall_target_sig, update_status_sig, updates_sig, Route, TaskbarProgress,
 };
 use super::tasks::compute_taskbar_progress;
 
@@ -29,12 +29,24 @@ pub fn search_query() -> String {
     discover_query_sig().get().0
 }
 
+pub fn search_query_untracked() -> String {
+    discover_query_sig().get_untracked().0
+}
+
 pub fn bucket_filter() -> Option<String> {
     bucket_filter_sig().get().0
 }
 
 pub fn installed_filter() -> String {
     installed_query_sig().get().0
+}
+
+pub fn installed_filter_untracked() -> String {
+    installed_query_sig().get_untracked().0
+}
+
+pub fn pending_search_focus() -> bool {
+    pending_search_focus_sig().get().0
 }
 
 // --- Domain Queries (tracked) ---
@@ -147,6 +159,10 @@ pub fn terminal_open() -> bool {
 
 pub fn log_count() -> usize {
     logs_sig().with(|l| l.0.len())
+}
+
+pub fn log_seq() -> u64 {
+    log_seq_sig().get().0
 }
 
 pub fn log_ids() -> Vec<u64> {

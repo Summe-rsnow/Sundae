@@ -3,14 +3,14 @@
 //! Uses `each` for the small bounded lists and opens `confirm_remove_bucket_dialog`
 //! before any destructive `scoop bucket rm`.
 
-use nsh_base::theme;
+use bento::motion::{trigger_layout_animation, MotionToken};
 use nsh_core::prelude::*;
 
 use crate::scoop::process::{validate_bucket_url, validate_scoop_name, ScoopOp};
 use crate::store;
 use crate::ui::{
     action, action_busy, action_sm, card, focus_ring, icons, section_header, status_badge,
-    text_field, ButtonKind, ValueTone,
+    text_color_role, text_field, ButtonKind, TextRole, ValueTone,
 };
 
 const POPULAR_BUCKETS: &[(&str, &str)] = &[
@@ -28,6 +28,14 @@ pub fn buckets_view() -> impl IntoElement {
     let configured_buckets = computed(store::buckets);
     let new_bucket_name = signal(String::new());
     let new_bucket_url = signal(String::new());
+
+    let prev_bucket_count = stored(untracked(|| configured_buckets.with(Vec::len)));
+    effect(move || {
+        let len = configured_buckets.with(Vec::len);
+        if prev_bucket_count.replace(len) != len {
+            trigger_layout_animation(MotionToken::Layout);
+        }
+    });
 
     view()
         .flex_1()
@@ -51,7 +59,7 @@ pub fn buckets_view() -> impl IntoElement {
                                 .role(AccessibilityRole::Header)
                                 .text_lg()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || theme().foreground),
+                                .text_color(move || text_color_role(TextRole::Primary)),
                         )
                         .child(status_badge(
                             move || format!("已配置 {} 个", store::bucket_count()),
@@ -81,7 +89,9 @@ pub fn buckets_view() -> impl IntoElement {
                                     card().p_4().child(
                                         text("暂无已配置的 Bucket，可从下方官方推荐源一键添加。")
                                             .text_xs()
-                                            .text_color(move || theme().muted_foreground),
+                                            .text_color(move || {
+                                                text_color_role(TextRole::Secondary)
+                                            }),
                                     )
                                 },
                             ))
@@ -109,7 +119,7 @@ pub fn buckets_view() -> impl IntoElement {
                                                     .child(icons::svg_icon(
                                                         icons::DATABASE,
                                                         16.0,
-                                                        move || theme().primary,
+                                                        move || nsh_base::theme().primary,
                                                     ))
                                                     .child(
                                                         view()
@@ -121,7 +131,9 @@ pub fn buckets_view() -> impl IntoElement {
                                                                         FontWeight::SEMIBOLD,
                                                                     )
                                                                     .text_color(move || {
-                                                                        theme().foreground
+                                                                        text_color_role(
+                                                                            TextRole::Primary,
+                                                                        )
                                                                     }),
                                                             )
                                                             .child(
@@ -136,7 +148,9 @@ pub fn buckets_view() -> impl IntoElement {
                                                                 .text_xs()
                                                                 .tabular_nums()
                                                                 .text_color(move || {
-                                                                    theme().muted_foreground
+                                                                    text_color_role(
+                                                                        TextRole::Secondary,
+                                                                    )
                                                                 }),
                                                             ),
                                                     ),
@@ -190,13 +204,15 @@ pub fn buckets_view() -> impl IntoElement {
                                                     text(name)
                                                         .text_sm()
                                                         .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(move || theme().foreground),
+                                                        .text_color(move || {
+                                                            text_color_role(TextRole::Primary)
+                                                        }),
                                                 )
                                                 .child(
                                                     text(desc)
                                                         .text_xs()
                                                         .text_color(move || {
-                                                            theme().muted_foreground
+                                                            text_color_role(TextRole::Secondary)
                                                         }),
                                                 ),
                                         )
@@ -226,7 +242,7 @@ pub fn buckets_view() -> impl IntoElement {
                             .child(
                                 text("输入自定义 Bucket 名称与 Git 仓库地址（若为 Scoop 官方已知源，仓库地址可留空）。")
                                     .text_xs()
-                                    .text_color(move || theme().muted_foreground),
+                                    .text_color(move || text_color_role(TextRole::Secondary)),
                             )
                             .child(
                                 view()

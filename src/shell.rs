@@ -2,24 +2,32 @@
 //! - 48px hidden title bar (`bento::shell::title_bar_shell`) with brand mark, version pill,
 //!   live Scoop status summary, spinning refresh action, terminal drawer toggle, and theme switcher
 //! - 212px left sidebar navigation (`bento::ui::sidebar_nav_item`)
-//! - Main workspace hosting the active view + collapsible bottom virtualized terminal drawer
-//! - System tray, close-button interception (`CloseBehavior`), keyboard shortcuts, floating toasts
+//! - Main workspace hosting the active view + collapsible bottom virtualized terminal drawer (§06)
+//! - System tray, close-button interception (`CloseBehavior`), Bento Desktop Keymap, floating toasts
 
+use bento::keymap::{actions as keymap_actions, bind_desktop_keymap};
+use bento::motion::{
+    effective_duration_for, effective_scale, is_reduced_motion, trigger_layout_animation,
+    MotionToken, NAVIGATION_MS, NAVIGATION_SHIFT_PT, PRESS_SCALE,
+};
 use bento::shell::{
     autostart_tray_item, bind_close_handler, clear_window_progress, close_behavior_submenu,
     confirm_close_dialog, remember_window_placement, restore_and_focus_window, set_window_progress,
     title_bar_autostart_toggle, title_bar_brand_clickable, title_bar_right_with_theme,
-    title_bar_shell, WindowProgressState,
+    title_bar_shell, toggle_window_fullscreen, WindowProgressState,
 };
 use nsh_base::{button as base_button, theme};
 use nsh_core::element::desktop::{current_window, quit, set_tray, tray, MenuItem};
+use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use crate::dialogs;
 use crate::store::{self, Route};
 use crate::ui::{
-    action_busy, card, color, focus_ring, icons, radius, sidebar_nav_item, status_badge,
-    terminal_drawer, ButtonKind, IconKind, ValueTone, MOTION_FAST_MS,
+    action_busy, border_color, card, color, control_color, focus_ring, icons, radius_tier,
+    sidebar_nav_item, status_badge, surface_color, terminal_drawer, text_color_role, BorderRole,
+    ButtonKind, ControlDensity, ControlRole, IconKind, RadiusTier, SurfaceRole, TextRole,
+    ValueTone,
 };
 use crate::views;
 
@@ -28,21 +36,77 @@ pub fn screen() -> impl IntoElement {
     let win = current_window();
     remember_window_placement(win.clone(), 880.0, 600.0);
     let close_confirm_open = signal(false);
+    let discover_search_ref = element_ref();
+    let installed_search_ref = element_ref();
 
     // Background task poller & floating toast auto-dismiss effect
     store::start_task_poller();
     store::notices().install_auto_dismiss();
 
-    // Desktop keyboard shortcuts
-    on_key("mod+r", |_| store::refresh_all());
-    on_key("mod+j", |_| store::toggle_terminal());
-    on_key("escape", move |_| {
-        if close_confirm_open.get_untracked() {
-            close_confirm_open.set(false);
-        } else {
-            store::dismiss_top_dialog();
-        }
-    });
+    let any_dialog_open = move || {
+        close_confirm_open.get()
+            || store::about_open()
+            || store::detail_target().is_some()
+            || store::uninstall_target().is_some()
+            || store::remove_bucket_target().is_some()
+    };
+
+    // Bento Desktop Keymap (`app.settings` Ctrl+,, `search.focus` Ctrl+F, `app.refresh` Ctrl+R,
+    // `navigation.back` Alt+Left, `window.fullscreen` Alt+Enter, `terminal.toggle` Ctrl+J).
+    // Honors `When::Auto` IME protection, recording isolation, and modal isolation.
+    let win_keymap = win.clone();
+    bind_desktop_keymap(
+        store::desktop_keymap(),
+        || vec!["main".to_owned()],
+        any_dialog_open,
+        move |action_id| match action_id {
+            keymap_actions::APP_SETTINGS => store::set_route(Route::Config),
+            keymap_actions::SEARCH_FOCUS => {
+                if store::is_missing_scoop() {
+                    return;
+                }
+                match store::active_route() {
+                    Route::Discover => {
+                        discover_search_ref.focus();
+                        let len = store::search_query_untracked().encode_utf16().count() as u32;
+                        discover_search_ref.set_selection(0, len);
+                    }
+                    Route::Installed => {
+                        installed_search_ref.focus();
+                        let len = store::installed_filter_untracked().encode_utf16().count() as u32;
+                        installed_search_ref.set_selection(0, len);
+                    }
+                    Route::Updates | Route::Buckets | Route::Config => {
+                        store::request_pending_search_focus(true);
+                        store::set_route(Route::Discover);
+                    }
+                }
+            }
+            keymap_actions::APP_REFRESH => store::refresh_all(),
+            keymap_actions::NAVIGATION_BACK => store::navigate_back(),
+            keymap_actions::WINDOW_FULLSCREEN => toggle_window_fullscreen(&win_keymap),
+            store::ACTION_TOGGLE_TERMINAL => store::toggle_terminal(),
+            _ => {}
+        },
+    );
+
+    // Escape prioritizes canceling keymap recording before dismissing modal dialogs.
+    on_key_with(
+        "escape",
+        KeyOptions {
+            when: When::Always,
+            ..Default::default()
+        },
+        move |_| {
+            if store::is_keymap_recording() {
+                store::set_keymap_recording(false);
+            } else if close_confirm_open.get_untracked() {
+                close_confirm_open.set(false);
+            } else {
+                let _ = store::dismiss_top_dialog();
+            }
+        },
+    );
 
     // Window close-button interception honoring CloseBehavior
     bind_close_handler(win.clone(), store::close_behavior_untracked, move || {
@@ -102,18 +166,10 @@ pub fn screen() -> impl IntoElement {
     });
     cleanup(|| set_tray(None));
 
-    let any_dialog_open = move || {
-        close_confirm_open.get()
-            || store::about_open()
-            || store::detail_target().is_some()
-            || store::uninstall_target().is_some()
-            || store::remove_bucket_target().is_some()
-    };
-
     view()
         .flex_1()
         .relative()
-        .bg(move || theme().background)
+        .bg(move || surface_color(SurfaceRole::Base))
         .child(title_bar())
         .child(
             view()
@@ -121,7 +177,7 @@ pub fn screen() -> impl IntoElement {
                 .min_h(px(0.0))
                 .flex_row()
                 .child(sidebar())
-                .child(workspace()),
+                .child(workspace(discover_search_ref, installed_search_ref)),
         )
         // Floating bottom notice toast (hidden while modal dialogs are open)
         .child(store::notices().overlay(move || !any_dialog_open()))
@@ -171,13 +227,11 @@ fn title_bar() -> impl IntoElement {
             .number_of_lines(1)
             .text_xs()
             .tabular_nums()
-            .text_color(move || theme().muted_foreground),
+            .text_color(move || text_color_role(TextRole::Secondary)),
         )
         .child(when(store::is_task_running, || {
             status_badge(
-                move || {
-                    store::running_task_label().unwrap_or_else(|| "任务执行中".to_owned())
-                },
+                move || store::running_task_label().unwrap_or_else(|| "任务执行中".to_owned()),
                 ValueTone::Warn,
             )
         }));
@@ -191,7 +245,10 @@ fn title_bar() -> impl IntoElement {
             IconKind::Secondary,
             icons::REFRESH,
             "刷新索引",
-            "刷新 Scoop 索引 (Ctrl+R)",
+            move || match store::desktop_keymap_label(keymap_actions::APP_REFRESH) {
+                Some(label) => SharedString::from(format!("刷新 Scoop 索引 ({label})")),
+                None => SharedString::from("刷新 Scoop 索引"),
+            },
             store::is_indexing,
             store::is_indexing,
             store::refresh_all,
@@ -201,10 +258,14 @@ fn title_bar() -> impl IntoElement {
             icons::TERMINAL,
             "切换终端抽屉",
             move || {
-                if store::terminal_open() {
-                    "收起终端抽屉 (Ctrl+J)"
+                let prefix = if store::terminal_open() {
+                    "收起终端抽屉"
                 } else {
-                    "展开终端抽屉 (Ctrl+J)"
+                    "展开终端抽屉"
+                };
+                match store::desktop_keymap_label(store::ACTION_TOGGLE_TERMINAL) {
+                    Some(label) => SharedString::from(format!("{prefix} ({label})")),
+                    None => SharedString::from(prefix),
                 }
             },
             || false,
@@ -271,37 +332,47 @@ fn sidebar() -> impl IntoElement {
                 )),
         )
         .child(
-            // Sidebar footer: Terminal status toggle
+            // Sidebar footer: Terminal status toggle using Motion 2.0 `H` + `P`
             base_button()
                 .on_press(store::toggle_terminal)
+                .selected(store::terminal_open)
                 .accessibility_label("切换任务执行终端")
                 .w_full()
-                .h(px(34.0))
+                .h(px(ControlDensity::Standard.control_height()))
                 .px(px(10.0))
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .rounded(radius)
+                .rounded(move || radius_tier(RadiusTier::Md))
                 .border_1()
-                .border_color(move || theme().border)
+                .border_color(move || {
+                    if store::terminal_open() {
+                        theme().primary.opacity(0.45)
+                    } else {
+                        border_color(BorderRole::Subtle)
+                    }
+                })
                 .bg(move || {
                     if store::terminal_open() {
-                        theme().accent
+                        control_color(ControlRole::Selected)
                     } else {
-                        theme().card
+                        surface_color(SurfaceRole::Raised)
                     }
                 })
-                .hover(|s| s.bg(move || theme().accent))
-                .transition_transform()
-                .duration(move || {
-                    if reduce_motion() {
-                        0.0
-                    } else {
-                        MOTION_FAST_MS
-                    }
+                .hover(move |s| {
+                    s.bg(move || {
+                        if store::terminal_open() {
+                            control_color(ControlRole::Selected)
+                        } else {
+                            control_color(ControlRole::Hover)
+                        }
+                    })
                 })
-                .when(!reduce_motion(), |b| b.active(|s| s.scale(0.98)))
+                .active(|s| s.scale(move || effective_scale(PRESS_SCALE)))
+                .transition()
+                .ease_out()
+                .duration(move || effective_duration_for(MotionToken::Hover))
                 .focus_visible(focus_ring)
                 .child(
                     view()
@@ -312,7 +383,7 @@ fn sidebar() -> impl IntoElement {
                             if store::terminal_open() {
                                 theme().accent_foreground
                             } else {
-                                theme().muted_foreground
+                                text_color_role(TextRole::Secondary)
                             }
                         }))
                         .child(
@@ -329,12 +400,13 @@ fn sidebar() -> impl IntoElement {
                                 }
                             })
                             .text_xs()
+                            .tabular_nums()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(move || {
                                 if store::terminal_open() {
                                     theme().accent_foreground
                                 } else {
-                                    theme().foreground
+                                    text_color_role(TextRole::Primary)
                                 }
                             }),
                         ),
@@ -342,7 +414,7 @@ fn sidebar() -> impl IntoElement {
                 .child(
                     view()
                         .size_2()
-                        .rounded_full()
+                        .rounded(move || radius_tier(RadiusTier::Full))
                         .bg(move || {
                             if store::is_task_running() {
                                 ValueTone::Warn.color()
@@ -354,25 +426,55 @@ fn sidebar() -> impl IntoElement {
         )
 }
 
-fn workspace() -> impl IntoElement {
+fn workspace(discover_search_ref: ElementRef, installed_search_ref: ElementRef) -> impl IntoElement {
     let show_missing = move || store::is_missing_scoop() && store::active_route() != Route::Config;
+
+    // Motion 2.0 `N` page fade + subtle vertical shift on route switches (skipped on mount & reduced motion).
+    let nav_opacity = animated_value(1.0);
+    let nav_y = animated_value(0.0);
+    let prev_route = stored(untracked(store::active_route));
+    effect(move || {
+        let current = store::active_route();
+        let changed = prev_route.replace(current) != current;
+        if is_reduced_motion() {
+            nav_opacity.set(1.0);
+            nav_y.set(0.0);
+        } else if changed {
+            nav_opacity.set(0.0);
+            nav_y.set(NAVIGATION_SHIFT_PT);
+            nav_opacity.timing(1.0, NAVIGATION_MS, Easing::EaseOut);
+            nav_y.timing(0.0, NAVIGATION_MS, Easing::EaseOut);
+        }
+    });
+
+    // Motion 2.0 `L` layout adjustment when toggling the bottom terminal drawer.
+    let prev_terminal = stored(untracked(store::terminal_open));
+    effect(move || {
+        let open = store::terminal_open();
+        if prev_terminal.replace(open) != open {
+            trigger_layout_animation(MotionToken::Layout);
+        }
+    });
 
     view()
         .flex_1()
         .min_w(px(0.0))
         .h_full()
+        .bg(move || surface_color(SurfaceRole::Base))
         .child(
             view()
                 .flex_1()
                 .min_h(px(0.0))
+                .bind_opacity(&nav_opacity)
+                .bind_translate_y(&nav_y)
                 .child(when(show_missing, missing_scoop_view))
                 .child(when(
                     move || !show_missing() && store::active_route() == Route::Discover,
-                    views::discover_view,
+                    move || views::discover_view(discover_search_ref),
                 ))
                 .child(when(
                     move || !show_missing() && store::active_route() == Route::Installed,
-                    views::installed_view,
+                    move || views::installed_view(installed_search_ref),
                 ))
                 .child(when(
                     move || !show_missing() && store::active_route() == Route::Updates,
@@ -412,9 +514,10 @@ fn missing_scoop_view() -> impl IntoElement {
                         }))
                         .child(
                             text("未检测到本地 Scoop 环境")
+                                .role(AccessibilityRole::Header)
                                 .text_base()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || theme().foreground),
+                                .text_color(move || text_color_role(TextRole::Primary)),
                         ),
                 )
                 .child(
@@ -425,17 +528,17 @@ fn missing_scoop_view() -> impl IntoElement {
                         )
                     })
                     .text_xs()
-                    .text_color(move || theme().muted_foreground),
+                    .text_color(move || text_color_role(TextRole::Secondary)),
                 )
                 .child(
                     view()
                         .w_full()
                         .px_3()
                         .py_2()
-                        .rounded(radius)
+                        .rounded(move || radius_tier(RadiusTier::Md))
                         .border_1()
-                        .border_color(move || theme().border)
-                        .bg(move || theme().muted)
+                        .border_color(move || border_color(BorderRole::Subtle))
+                        .bg(move || surface_color(SurfaceRole::Inset))
                         .flex_row()
                         .items_center()
                         .justify_between()
@@ -444,7 +547,7 @@ fn missing_scoop_view() -> impl IntoElement {
                             text("irm get.scoop.sh | iex")
                                 .text_xs()
                                 .font_family(crate::ui::mono_font)
-                                .text_color(move || theme().foreground),
+                                .text_color(move || text_color_role(TextRole::Primary)),
                         )
                         .child(crate::ui::action_sm(ButtonKind::Secondary, "复制安装命令", || {
                             store::copy_to_clipboard(

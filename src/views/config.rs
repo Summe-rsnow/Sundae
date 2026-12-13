@@ -1,17 +1,21 @@
 //! Configuration view: visual editor for `~/.config/scoop/config.json` (proxy presets,
-//! GitHub token, Aria2 acceleration, Scoop mirror/branch, SQLite cache) plus Sundae desktop
-//! preferences (`CloseBehavior`). Uses `bento::ui` settings primitives, switches, and fields.
+//! GitHub token, Aria2 acceleration, Scoop mirror/branch, SQLite cache), Sundae desktop
+//! preferences (`CloseBehavior`), and Bento desktop Keymap rebinding/conflict/reset UI.
 
-use nsh_base::theme;
+use bento::keymap::{KeymapRebindError, KeymapScope};
 use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    action, action_sm, card, close_behavior_radio_group, icons, section_title_with_icon,
-    setting_row, status_badge, text_field, toggle_switch, ButtonKind, ValueTone,
+    action, action_sm, border_color, card, close_behavior_radio_group, hotkey_badge, icons,
+    mono_font, radius_tier, section_title_with_icon, setting_row, status_badge, surface_color,
+    text_color_role, text_field, text_field_reactive, toggle_switch, BorderRole, ButtonKind,
+    RadiusTier, SurfaceRole, TextRole, ValueTone,
 };
 
 pub fn config_view() -> impl IntoElement {
+    cleanup(|| store::set_keymap_recording(false));
+
     let initial = untracked(store::scoop_config);
     let dirty = signal(false);
     let proxy_input = signal(initial.proxy.unwrap_or_default());
@@ -100,7 +104,7 @@ pub fn config_view() -> impl IntoElement {
                                 .role(AccessibilityRole::Header)
                                 .text_lg()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || theme().foreground),
+                                .text_color(move || text_color_role(TextRole::Primary)),
                         )
                         .child(status_badge(
                             "~/.config/scoop/config.json",
@@ -129,7 +133,7 @@ pub fn config_view() -> impl IntoElement {
                                     .child(
                                         text("HTTP / SOCKS 代理地址（如 127.0.0.1:7890；留空或 default 使用系统代理；none 为直连）")
                                             .text_xs()
-                                            .text_color(move || theme().muted_foreground),
+                                            .text_color(move || text_color_role(TextRole::Secondary)),
                                     )
                                     .child(
                                         text_field(
@@ -179,7 +183,7 @@ pub fn config_view() -> impl IntoElement {
                                     .child(
                                         text("GitHub Token（可选，用于避免 GitHub API 速率限制或访问私有源）")
                                             .text_xs()
-                                            .text_color(move || theme().muted_foreground),
+                                            .text_color(move || text_color_role(TextRole::Secondary)),
                                     )
                                     .child(
                                         text_field(
@@ -223,7 +227,9 @@ pub fn config_view() -> impl IntoElement {
                                     .child(
                                         text("多线程分块并发数 (aria2-split，推荐 5 ~ 16)")
                                             .text_xs()
-                                            .text_color(move || theme().muted_foreground),
+                                            .text_color(move || {
+                                                text_color_role(TextRole::Secondary)
+                                            }),
                                     )
                                     .child(
                                         view().w(px(180.0)).child(
@@ -255,7 +261,9 @@ pub fn config_view() -> impl IntoElement {
                                     .child(
                                         text("Scoop 核心仓库地址 (scoop_repo)")
                                             .text_xs()
-                                            .text_color(move || theme().muted_foreground),
+                                            .text_color(move || {
+                                                text_color_role(TextRole::Secondary)
+                                            }),
                                     )
                                     .child(
                                         text_field(
@@ -302,7 +310,9 @@ pub fn config_view() -> impl IntoElement {
                                     .child(
                                         text("更新分支 (scoop_branch)")
                                             .text_xs()
-                                            .text_color(move || theme().muted_foreground),
+                                            .text_color(move || {
+                                                text_color_role(TextRole::Secondary)
+                                            }),
                                     )
                                     .child(
                                         view()
@@ -389,13 +399,288 @@ pub fn config_view() -> impl IntoElement {
                             .child(
                                 text("点击主窗口右上角关闭按钮时的默认行为（即时保存生效）：")
                                     .text_xs()
-                                    .text_color(move || theme().muted_foreground),
+                                    .text_color(move || text_color_role(TextRole::Secondary)),
                             )
                             .child(close_behavior_radio_group(
                                 store::close_behavior,
                                 store::set_close_behavior,
                             )),
+                    )
+                    .child(
+                        // Section 6: Bento Desktop Keymap Rebinding & Reset
+                        config_keymap_section(),
                     ),
             ),
+        )
+}
+
+fn config_keymap_section() -> impl IntoElement {
+    let editing_action: Signal<Option<String>> = signal(None);
+    let draft: Signal<String> = signal(String::new());
+    let error_msg: Signal<Option<String>> = signal(None);
+    let conflict_shortcut: Signal<Option<String>> = signal(None);
+    let rebind_input_ref = element_ref();
+
+    effect(move || {
+        if !store::is_keymap_recording() && editing_action.get_untracked().is_some() {
+            editing_action.set(None);
+            error_msg.set(None);
+            conflict_shortcut.set(None);
+        }
+    });
+
+    let actions_meta: Vec<(String, String, &'static str)> = store::desktop_keymap().read(|reg| {
+        reg.actions()
+            .iter()
+            .map(|a| {
+                let scope_label = match &a.scope {
+                    KeymapScope::Global => "全局",
+                    KeymapScope::Page(_) => "主工作区",
+                    KeymapScope::Modal => "弹窗",
+                };
+                (a.id.clone(), a.title_zh.clone(), scope_label)
+            })
+            .collect()
+    });
+
+    let apply_rebind = move || {
+        let Some(action_id) = editing_action.get_untracked() else {
+            return;
+        };
+        let raw = draft.get_untracked();
+        match store::rebind_desktop_shortcut(&action_id, &raw) {
+            Ok(()) => {
+                editing_action.set(None);
+                error_msg.set(None);
+                conflict_shortcut.set(None);
+                store::set_keymap_recording(false);
+            }
+            Err(KeymapRebindError::Conflict {
+                existing_title_zh,
+                normalized_shortcut,
+                ..
+            }) => {
+                conflict_shortcut.set(Some(normalized_shortcut.clone()));
+                error_msg.set(Some(format!(
+                    "快捷键 {normalized_shortcut} 与「{existing_title_zh}」冲突，请更换或点击「替换冲突」"
+                )));
+            }
+            Err(KeymapRebindError::Validation(err)) => {
+                conflict_shortcut.set(None);
+                error_msg.set(Some(format!("无效或系统保留快捷键：{err}")));
+            }
+            Err(err) => {
+                conflict_shortcut.set(None);
+                error_msg.set(Some(err.to_string()));
+            }
+        }
+    };
+
+    let replace_conflict = move || {
+        let Some(action_id) = editing_action.get_untracked() else {
+            return;
+        };
+        let Some(norm) = conflict_shortcut.get_untracked() else {
+            return;
+        };
+        if store::replace_desktop_shortcut_conflicts(&action_id, &norm).is_ok() {
+            editing_action.set(None);
+            error_msg.set(None);
+            conflict_shortcut.set(None);
+            store::set_keymap_recording(false);
+            store::notices().notify_info("已替换冲突的应用内快捷键");
+        }
+    };
+
+    let cancel_edit = move || {
+        editing_action.set(None);
+        error_msg.set(None);
+        conflict_shortcut.set(None);
+        store::set_keymap_recording(false);
+    };
+
+    card()
+        .p_4()
+        .gap_2p5()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(section_title_with_icon(icons::KEY, "应用内快捷键 (Keymap)"))
+                .child(action_sm(ButtonKind::Ghost, "恢复全部默认", move || {
+                    cancel_edit();
+                    store::reset_all_desktop_shortcuts();
+                })),
+        )
+        .child(
+            view()
+                .gap_1p5()
+                .children(actions_meta.into_iter().map(move |(action_id, title, scope_label)| {
+                    let id_badge = action_id.clone();
+                    let id_start = action_id.clone();
+                    let id_reset = action_id.clone();
+                    let id_is_editing = action_id.clone();
+                    let id_is_editing_err = action_id.clone();
+                    let title_for_a11y = title.clone();
+                    let input_ref_focus = rebind_input_ref;
+
+                    view()
+                        .test_id(&format!("keymap-row-{action_id}"))
+                        .px_3()
+                        .py_2()
+                        .gap_2()
+                        .rounded(move || radius_tier(RadiusTier::Md))
+                        .border_1()
+                        .border_color(move || border_color(BorderRole::Subtle))
+                        .bg(move || surface_color(SurfaceRole::Base))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            text(title)
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(move || text_color_role(TextRole::Primary)),
+                                        )
+                                        .child(
+                                            text(scope_label)
+                                                .text_xs()
+                                                .text_color(move || {
+                                                    text_color_role(TextRole::Secondary)
+                                                }),
+                                        ),
+                                )
+                                .child(
+                                    view()
+                                        .flex_shrink_0()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(hotkey_badge(move || {
+                                            store::desktop_keymap_label(&id_badge)
+                                                .unwrap_or_else(|| "未绑定".to_owned())
+                                        }))
+                                        .child(action_sm(ButtonKind::Secondary, "改绑", move || {
+                                            let current_raw = store::desktop_keymap().read(|reg| {
+                                                reg.effective_shortcut(&id_start)
+                                                    .unwrap_or_default()
+                                                    .to_owned()
+                                            });
+                                            editing_action.set(Some(id_start.clone()));
+                                            draft.set(current_raw);
+                                            error_msg.set(None);
+                                            conflict_shortcut.set(None);
+                                            store::set_keymap_recording(true);
+                                            input_ref_focus.focus();
+                                        }))
+                                        .child(action_sm(ButtonKind::Ghost, "重置", move || {
+                                            if editing_action.get_untracked().as_deref()
+                                                == Some(id_reset.as_str())
+                                            {
+                                                cancel_edit();
+                                            }
+                                            let _ = store::reset_desktop_shortcut(&id_reset);
+                                        })),
+                                ),
+                        )
+                        .child(when(
+                            move || editing_action.get().as_deref() == Some(id_is_editing.as_str()),
+                            move || {
+                                let title_label = title_for_a11y.clone();
+                                let apply_submit = apply_rebind;
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        text_field_reactive(
+                                            move || draft.get(),
+                                            "输入组合键 (如 ctrl+shift+r)".to_owned(),
+                                            format!("输入 {title_label} 快捷键"),
+                                            move |val| {
+                                                draft.set(val.to_owned());
+                                                error_msg.set(None);
+                                                conflict_shortcut.set(None);
+                                            },
+                                        )
+                                        .element_ref(&rebind_input_ref)
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .font_family(mono_font)
+                                        .on_key_down(move |ev: &KeyEvent| {
+                                            if ev.key == "Escape" {
+                                                cancel_edit();
+                                            }
+                                        })
+                                        .on_submit(move |_: &str| apply_submit()),
+                                    )
+                                    .child(action_sm(ButtonKind::Primary, "应用", apply_rebind))
+                                    .child(action_sm(ButtonKind::Ghost, "取消", cancel_edit))
+                            },
+                        ))
+                        .child(when(
+                            move || {
+                                editing_action.get().as_deref() == Some(id_is_editing_err.as_str())
+                                    && error_msg.get().is_some()
+                            },
+                            move || {
+                                view()
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .rounded(move || radius_tier(RadiusTier::Sm))
+                                    .border_1()
+                                    .border_color(move || ValueTone::Warn.color().opacity(0.45))
+                                    .bg(move || ValueTone::Warn.surface_color())
+                                    .child(
+                                        view()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(icons::svg_icon(
+                                                icons::ALERT_TRIANGLE,
+                                                13.0,
+                                                move || ValueTone::Warn.foreground_color(),
+                                            ))
+                                            .child(
+                                                text(move || error_msg.get().unwrap_or_default())
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .text_xs()
+                                                    .text_color(move || {
+                                                        ValueTone::Warn.foreground_color()
+                                                    }),
+                                            ),
+                                    )
+                                    .child(when(
+                                        move || conflict_shortcut.get().is_some(),
+                                        move || {
+                                            action_sm(
+                                                ButtonKind::Secondary,
+                                                "替换冲突",
+                                                replace_conflict,
+                                            )
+                                        },
+                                    ))
+                            },
+                        ))
+                })),
         )
 }

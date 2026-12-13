@@ -1,14 +1,16 @@
 //! Updates center view: virtualized list comparing installed versions against
 //! scanned bucket manifests, with one-click per-app update and "Update All".
 
-use nsh_base::{button as base_button, theme};
+use bento::motion::{effective_duration_for, MotionToken};
+use nsh_base::button as base_button;
 use nsh_core::prelude::*;
 
 use crate::scoop::process::ScoopOp;
 use crate::store;
 use crate::ui::{
-    action_busy, action_disabled, action_sm, focus_ring, icons, radius, status_badge, ButtonKind,
-    ValueTone, MOTION_INSTANT_MS,
+    action_busy, action_disabled, action_sm, border_color, empty_state_with_action, focus_ring,
+    icons, radius_tier, status_badge, surface_color, text_color_role, BorderRole, ButtonKind,
+    RadiusTier, SurfaceRole, TextRole, ValueTone,
 };
 
 pub fn updates_view() -> impl IntoElement {
@@ -36,7 +38,7 @@ pub fn updates_view() -> impl IntoElement {
                                 .role(AccessibilityRole::Header)
                                 .text_lg()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || theme().foreground),
+                                .text_color(move || text_color_role(TextRole::Primary)),
                         )
                         .child(when(
                             move || updates.with(|u| !u.is_empty()),
@@ -87,8 +89,8 @@ pub fn updates_view() -> impl IntoElement {
                 ),
         )
         .child(
-            // Virtualized updates list (zero per-row local signals)
-            virtual_list(move || updates.with(Vec::len), move |at| {
+            // Virtualized updates list (zero per-row local signals, Motion 2.0 `H` hover)
+            list(move || updates.with(Vec::len), move |at| {
                 let item = computed(move || updates.with(|list| list.get(at.index()).cloned()));
 
                 view()
@@ -99,26 +101,20 @@ pub fn updates_view() -> impl IntoElement {
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .rounded(radius)
+                    .rounded(move || radius_tier(RadiusTier::Lg))
                     .border_1()
-                    .border_color(move || theme().border)
-                    .bg(move || theme().card)
-                    .hover(|s| s.bg(move || theme().muted))
+                    .border_color(move || border_color(BorderRole::Subtle))
+                    .bg(move || surface_color(SurfaceRole::Raised))
+                    .hover(|s| s.bg(move || surface_color(SurfaceRole::Inset)))
                     .transition_colors()
-                    .duration(move || {
-                        if reduce_motion() {
-                            0.0
-                        } else {
-                            MOTION_INSTANT_MS
-                        }
-                    })
+                    .duration(move || effective_duration_for(MotionToken::Hover))
                     .child(
                         base_button()
                             .flex_1()
                             .min_w(px(0.0))
                             .items_start()
                             .gap_1()
-                            .rounded(px(4.0))
+                            .rounded(move || radius_tier(RadiusTier::Sm))
                             .focus_visible(focus_ring)
                             .accessibility_label(move || {
                                 Some(SharedString::from(item.with(|u| {
@@ -161,7 +157,7 @@ pub fn updates_view() -> impl IntoElement {
                                         })
                                         .text_sm()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || theme().foreground),
+                                        .text_color(move || text_color_role(TextRole::Primary)),
                                     )
                                     .child(status_badge(
                                         move || {
@@ -189,10 +185,10 @@ pub fn updates_view() -> impl IntoElement {
                                         })
                                         .text_xs()
                                         .tabular_nums()
-                                        .text_color(move || theme().muted_foreground),
+                                        .text_color(move || text_color_role(TextRole::Secondary)),
                                     )
                                     .child(icons::svg_icon(icons::ARROW_RIGHT, 12.0, move || {
-                                        theme().muted_foreground
+                                        text_color_role(TextRole::Secondary)
                                     }))
                                     .child(
                                         text(move || {
@@ -205,7 +201,7 @@ pub fn updates_view() -> impl IntoElement {
                                         .text_xs()
                                         .tabular_nums()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || ValueTone::Ok.color()),
+                                        .text_color(move || ValueTone::Ok.foreground_color()),
                                     ),
                             ),
                     )
@@ -220,36 +216,13 @@ pub fn updates_view() -> impl IntoElement {
             })
             .estimated_item_size(px(72.0))
             .row_gap(px(8.0))
-            .empty(
-                view()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .p_8()
-                    .child(
-                        view()
-                            .size(px(56.0))
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(move || ValueTone::Ok.color().opacity(0.14))
-                            .child(icons::svg_icon(icons::SHIELD_CHECK, 28.0, move || {
-                                ValueTone::Ok.color()
-                            })),
-                    )
-                    .child(
-                        text("所有已安装应用均为最新版本")
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(move || theme().foreground),
-                    )
-                    .child(
-                        text("本地软件版本与当前 Bucket 索引一致，可点击「同步仓库源」拉取远程更新")
-                            .text_xs()
-                            .text_color(move || theme().muted_foreground),
-                    ),
-            )
+            .empty(empty_state_with_action(
+                icons::SHIELD_CHECK,
+                "所有已安装应用均为最新版本",
+                "本地软件版本与当前 Bucket 索引一致，可点击右上角「同步仓库源」拉取远程更新",
+                None::<(&'static str, fn())>,
+            ))
+            .test_id("updates-list")
             .flex_1(),
         )
 }

@@ -9,11 +9,11 @@ use crate::scoop::process::{LogLine, ScoopOp, TaskStatus};
 use super::actions::refresh_all;
 use super::getters::notices;
 use super::state::{
-    current_queue, ensure_queue, logs_sig, pending_count_sig, running_label_sig,
+    current_queue, ensure_queue, log_seq_sig, logs_sig, pending_count_sig, running_label_sig,
     task_batch_completed_sig, task_batch_total_sig, task_error_flash_sig, task_error_seq_sig,
-    task_running_sig, terminal_open_sig, PendingCountState, RunningTaskLabel, TaskBatchCompleted,
-    TaskBatchTotal, TaskErrorFlash, TaskErrorSeq, TaskRunningState, TaskbarProgress,
-    TerminalOpenState,
+    task_running_sig, terminal_open_sig, LogSeqState, PendingCountState, RunningTaskLabel,
+    TaskBatchCompleted, TaskBatchTotal, TaskErrorFlash, TaskErrorSeq, TaskRunningState,
+    TaskbarProgress, TerminalOpenState,
 };
 
 pub(super) fn flash_task_error() {
@@ -91,13 +91,18 @@ fn append_logs(new_logs: Vec<LogLine>) {
     if new_logs.is_empty() {
         return;
     }
-    logs_sig().update(|state| {
-        if state.0.len() + new_logs.len() > 2500 {
-            let drop_count = (state.0.len() + new_logs.len()).saturating_sub(2000);
-            let drain_to = drop_count.min(state.0.len());
-            state.0.drain(0..drain_to);
-        }
-        state.0.extend(new_logs);
+    let added = new_logs.len() as u64;
+    batch(|| {
+        logs_sig().update(|state| {
+            if state.0.len() + new_logs.len() > 2500 {
+                let drop_count = (state.0.len() + new_logs.len()).saturating_sub(2000);
+                let drain_to = drop_count.min(state.0.len());
+                state.0.drain(0..drain_to);
+            }
+            state.0.extend(new_logs);
+        });
+        let next_seq = log_seq_sig().get_untracked().0.saturating_add(added);
+        log_seq_sig().set(LogSeqState(next_seq));
     });
     if !terminal_open_sig().get_untracked().0 {
         terminal_open_sig().set(TerminalOpenState(true));

@@ -634,3 +634,396 @@ fn reduced_motion_mode_renders_all_views_cleanly() -> Result<(), String> {
     app.wait_for("任务执行终端")?;
     Ok(())
 }
+
+#[component]
+fn LogStreamTestApp() -> impl IntoElement {
+    store::seed_for_test(sample_index(), sample_installed(), ScoopConfig::default());
+    let initial_logs: Vec<(String, bool)> = (0..60)
+        .map(|i| (format!("log-{i:03}: installing dependency step {i}"), false))
+        .collect();
+    store::append_logs_for_test(initial_logs);
+
+    let batch_seq = signal(0_usize);
+    bento::shell::desktop_window("Sundae", 880.0, 600.0, 48.0, move || {
+        view()
+            .flex_1()
+            .relative()
+            .bg(move || theme().background)
+            .text_color(move || theme().foreground)
+            .child(shell::screen())
+            .child(
+                view()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .flex_row()
+                    .gap_1()
+                    .child(
+                        view()
+                            .test_id("append-5-logs")
+                            .size(px(12.0))
+                            .on_press(move || {
+                                let seq = batch_seq.get_untracked();
+                                batch_seq.set(seq + 1);
+                                let lines: Vec<(String, bool)> = (0..5)
+                                    .map(|j| {
+                                        (
+                                            format!("stream-{seq}-{j:02}: chunk output"),
+                                            j == 3,
+                                        )
+                                    })
+                                    .collect();
+                                store::append_logs_for_test(lines);
+                            }),
+                    )
+                    .child(
+                        view()
+                            .test_id("append-2-tail-logs")
+                            .size(px(12.0))
+                            .on_press(|| {
+                                store::append_logs_for_test([
+                                    ("stream-tail-01: verifying hash", false),
+                                    ("stream-tail-02: done", false),
+                                ]);
+                            }),
+                    ),
+            )
+    })
+}
+
+#[test]
+fn terminal_drawer_preserves_scroll_position_and_shows_jump_to_bottom() -> Result<(), String> {
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(1120.0), Points(720.0)),
+        environment: desktop_env(),
+        ..EngineConfig::new(Root::of::<LogStreamTestApp>())
+    })
+    .map_err(|e| e.to_string())?;
+
+    app.wait_for("探索软件")?;
+    app.press("label:切换终端抽屉")?;
+    app.wait_for("任务执行终端")?;
+    app.wait_for("60 行")?;
+    app.wait_for("text:log-059: installing dependency step 59")?;
+    assert!(!app.screen().shows("log-000: installing dependency step 0"));
+
+    // User scrolls up to inspect earlier log entries -> jump-to-bottom prompt appears.
+    app.scroll("id:terminal-log-list", Points(-300.0))?;
+    app.wait_for("id:terminal-jump-bottom")?;
+    assert!(
+        !app.screen().shows("log-059: installing dependency step 59"),
+        "expected tail line to scroll out of view after scrolling up"
+    );
+
+    // Pick a visible scrolled-up log row and record its exact Y coordinate.
+    let anchor_text = (0..59)
+        .map(|i| format!("log-{i:03}: installing dependency step {i}"))
+        .find(|line| app.screen().shows(line))
+        .ok_or_else(|| "expected at least one earlier log line visible after scroll up".to_owned())?;
+    let anchor_selector = format!("text:{anchor_text}");
+    let anchor_y_before = {
+        let anchor_id = app.screen().id(&anchor_selector)?;
+        app.screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|n| n.id == anchor_id)
+            .map(|n| n.bounds.origin.y.0)
+            .ok_or_else(|| format!("missing layout bounds for `{anchor_text}`"))?
+    };
+
+    // Continuous log appends while scrolled up must NOT yank scroll position!
+    app.press("id:append-5-logs")?;
+    app.wait_for("65 行")?;
+    app.wait_for("5 条新消息 · 跳至底部")?;
+    assert!(
+        app.screen().shows(&anchor_text),
+        "anchor line `{anchor_text}` must remain visible on screen after append"
+    );
+    let anchor_y_after = {
+        let anchor_id = app.screen().id(&anchor_selector)?;
+        app.screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|n| n.id == anchor_id)
+            .map(|n| n.bounds.origin.y.0)
+            .ok_or_else(|| format!("missing layout bounds for `{anchor_text}` after append"))?
+    };
+    assert!(
+        (anchor_y_after - anchor_y_before).abs() < 1.0,
+        "scroll position must NOT be stolen on append: before={anchor_y_before}, after={anchor_y_after}"
+    );
+    assert!(
+        !app.screen().shows("stream-0-04: chunk output"),
+        "scrolled-up viewport must stay on earlier logs rather than jumping to newest line"
+    );
+
+    // Clicking jump-to-bottom jumps to newest entry, clears unread prompt, and resumes auto-follow.
+    app.press("id:terminal-jump-bottom")?;
+    app.wait_for("text:stream-0-04: chunk output")?;
+    app.wait_for_gone("id:terminal-jump-bottom", Duration::from_secs(2))?;
+
+    app.press("id:append-2-tail-logs")?;
+    app.wait_for("67 行")?;
+    app.wait_for("text:stream-tail-02: done")?;
+
+    Ok(())
+}
+
+#[test]
+fn desktop_keymap_shortcuts_ime_modal_isolation_rebind_conflict_and_reset() -> Result<(), String> {
+    let mut app = start_seeded();
+    app.wait_for("探索软件")?;
+    app.wait_for("3 项结果")?;
+
+    // Move focus off search input, then press `Mod+F` (`search.focus`) -> focuses search input.
+    app.press("id:bucket-filters >> 全部源")?;
+    app.clear_commands();
+    app.press_key("mod+f")?;
+    let search_id = app.screen().id("label:搜索软件")?;
+    assert!(
+        app.screen()
+            .commands()
+            .iter()
+            .any(|(id, cmd)| *id == search_id && matches!(cmd, Command::Focus)),
+        "expected Mod+F to focus Discover search input"
+    );
+
+    // IME composition protection (`When::Auto`): compose + typing must not be hijacked.
+    app.compose("label:搜索软件", "工具")?;
+    app.type_text("label:搜索软件", "vscode")?;
+    assert_eq!(app.screen().input_text("label:搜索软件")?, Some("vscode"));
+    app.wait_for("1 项结果")?;
+    app.press("label:清空搜索")?;
+    app.wait_for("3 项结果")?;
+
+    // `Alt+Enter` (`window.fullscreen`, NO F11) emits FullScreen request without panicking.
+    app.press("id:bucket-filters >> 全部源")?;
+    app.clear_commands();
+    app.press_key("alt+enter")?;
+    assert!(
+        app.screen().commands().iter().any(|(_, cmd)| matches!(
+            cmd,
+            Command::Desktop(d)
+                if matches!(
+                    d.as_ref(),
+                    DesktopCommand::Request(WindowRequest::SetMode(WindowMode::FullScreen))
+                )
+        )),
+        "expected Alt+Enter to request WindowMode::FullScreen"
+    );
+
+    // `Mod+J` (`terminal.toggle`) toggles terminal drawer cleanly.
+    app.press_key("mod+j")?;
+    app.wait_for("任务执行终端")?;
+    app.press_key("mod+j")?;
+    app.wait_for_gone("任务执行终端", Duration::from_secs(2))?;
+
+    // `Mod+,` (`app.settings`) opens Config view with Keymap section, `Alt+Left` navigates back.
+    app.press_key("mod+,")?;
+    app.wait_for("Scoop 选项配置")?;
+    app.wait_for("应用内快捷键 (Keymap)")?;
+    app.press_key("alt+left")?;
+    app.wait_for("探索软件")?;
+
+    // Filter to `extras`, open Package Detail modal, and verify modal isolates `Alt+Left`.
+    app.press("id:bucket-filters >> extras")?;
+    app.wait_for("1 项结果")?;
+    app.press("label:查看 vscode 详情")?;
+    app.wait_for("scoop install extras/vscode")?;
+    app.press_key("alt+left")?;
+    assert!(app.screen().shows("scoop install extras/vscode"));
+    app.press_key("escape")?;
+    app.wait_for_gone("scoop install extras/vscode", Duration::from_secs(2))?;
+
+    // Outside modal, `Alt+Left` clears active bucket filter back to all 3 items.
+    app.press_key("alt+left")?;
+    app.wait_for("3 项结果")?;
+
+    // Open Config (`Mod+,`) and test recording Escape cancellation, F11 rejection, conflict, rebind & reset.
+    app.press_key("mod+,")?;
+    app.wait_for("应用内快捷键 (Keymap)")?;
+
+    app.press("id:keymap-row-search.focus >> 改绑")?;
+    app.wait_for("label:输入 聚焦搜索框 快捷键")?;
+    app.press_key("escape")?;
+    app.wait_for_gone("label:输入 聚焦搜索框 快捷键", Duration::from_secs(2))?;
+    assert!(app.screen().shows("Scoop 选项配置"));
+
+    app.press("id:keymap-row-search.focus >> 改绑")?;
+    app.clear("label:输入 聚焦搜索框 快捷键")?;
+    app.type_text("label:输入 聚焦搜索框 快捷键", "f11")?;
+    app.press("id:keymap-row-search.focus >> 应用")?;
+    app.wait_for("无效或系统保留快捷键：reserved OS shortcut `f11` (it toggles full screen)")?;
+
+    app.clear("label:输入 聚焦搜索框 快捷键")?;
+    app.type_text("label:输入 聚焦搜索框 快捷键", "ctrl+j")?;
+    app.press("id:keymap-row-search.focus >> 应用")?;
+    app.wait_for("替换冲突")?;
+
+    app.clear("label:输入 聚焦搜索框 快捷键")?;
+    app.type_text("label:输入 聚焦搜索框 快捷键", "ctrl+shift+k")?;
+    app.press("id:keymap-row-search.focus >> 应用")?;
+    app.wait_for_gone("label:输入 聚焦搜索框 快捷键", Duration::from_secs(2))?;
+    assert!(app.screen().shows("Ctrl+Shift+K"));
+
+    // Return to Discover and verify rebound `ctrl+shift+k` focuses search input.
+    app.press("label:探索")?;
+    app.wait_for("探索软件")?;
+    app.press("id:bucket-filters >> 全部源")?;
+    let search_id_after = app.screen().id("label:搜索软件")?;
+    app.clear_commands();
+    app.press_key("ctrl+shift+k")?;
+    assert!(
+        app.screen()
+            .commands()
+            .iter()
+            .any(|(id, cmd)| *id == search_id_after && matches!(cmd, Command::Focus)),
+        "expected rebound Ctrl+Shift+K to focus Discover search input"
+    );
+
+    // Reset all keymaps back to defaults.
+    app.press("id:bucket-filters >> 全部源")?;
+    app.press_key("mod+,")?;
+    app.wait_for("应用内快捷键 (Keymap)")?;
+    app.press("恢复全部默认")?;
+    app.wait_for("Ctrl+F")?;
+
+    Ok(())
+}
+
+#[component]
+fn RuntimeMotionThemeLongCopyApp() -> impl IntoElement {
+    let mut packages = vec![
+        PackageManifest {
+            name: "git".to_owned(),
+            bucket: "main".to_owned(),
+            version: "2.46.0".to_owned(),
+            description: "Distributed version control system".to_owned(),
+            homepage: "https://git-scm.com".to_owned(),
+            license: "GPL-2.0-only".to_owned(),
+            license_url: Some("https://spdx.org/licenses/GPL-2.0-only.html".to_owned()),
+            bins: vec!["git.exe".to_owned()],
+            depends: vec![],
+            notes: vec!["Add git to PATH if needed.".to_owned()],
+        },
+        PackageManifest {
+            name: "very-long-enterprise-observability-cli-suite-for-sundae-m4-overflow".to_owned(),
+            bucket: "extras".to_owned(),
+            version: "2026.12.13-rc1".to_owned(),
+            description: "Ultra-long bilingual description 测试超长软件包描述在窄卡片与详情弹窗中的自动截断与换行表现 without breaking action alignment".to_owned(),
+            homepage: "https://example.invalid/very/long/project/homepage/url/for/sundae/m4".to_owned(),
+            license: "Apache-2.0".to_owned(),
+            license_url: None,
+            bins: vec!["obs-cli.exe".to_owned()],
+            depends: vec!["7zip".to_owned(), "dark".to_owned()],
+            notes: vec!["Long note: verify wrapping and readable contrast inside detail dialog.".to_owned()],
+        },
+    ];
+    packages.extend(sample_index().all_packages().iter().skip(1).cloned());
+
+    let mut installed = sample_installed();
+    installed.push(InstalledApp {
+        name: "broken-tool".to_owned(),
+        version: "0.0.1".to_owned(),
+        bucket: Some("extras".to_owned()),
+        status: AppInstallStatus::Failed,
+        path: PathBuf::from(r"C:\very\deeply\nested\scoop\apps\broken-tool\current\bin\and\more"),
+        manifest_path: PathBuf::from(r"C:\very\deeply\nested\scoop\apps\broken-tool\current\manifest.json"),
+    });
+
+    store::seed_for_test(SearchIndex::new(packages), installed, ScoopConfig::default());
+    bento::shell::desktop_window("Sundae", 880.0, 600.0, 48.0, || {
+        view()
+            .flex_1()
+            .relative()
+            .bg(move || theme().background)
+            .text_color(move || theme().foreground)
+            .child(shell::screen())
+            .child(
+                view()
+                    .test_id("toggle-runtime-reduced")
+                    .size(px(14.0))
+                    .on_press(|| {
+                        let next = !bento::motion::simulated_reduce_motion();
+                        bento::motion::set_simulated_reduce_motion(next);
+                    }),
+            )
+    })
+}
+
+#[test]
+fn runtime_reduce_motion_toggle_theme_and_long_copy_stress() -> Result<(), String> {
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(1120.0), Points(720.0)),
+        environment: desktop_env(),
+        ..EngineConfig::new(Root::of::<RuntimeMotionThemeLongCopyApp>())
+    })
+    .map_err(|e| e.to_string())?;
+
+    app.wait_for("very-long-enterprise-observability-cli-suite-for-sundae-m4-overflow")?;
+
+    // Toggle simulated reduce_motion ON at runtime and switch to Dark theme.
+    app.press("id:toggle-runtime-reduced")?;
+    app.press("label:深色模式")?;
+
+    // Open Package Detail with external_link license & copy toast (`NoticeCenter`).
+    app.press("label:查看 git 详情")?;
+    app.wait_for("text:https://git-scm.com")?;
+    app.press("复制命令")?;
+    assert_eq!(app.screen().clipboard(), Some("scoop install main/git"));
+    app.press("关闭")?;
+    app.wait_for_gone("scoop install main/git", Duration::from_secs(2))?;
+    app.wait_for("已复制命令：scoop install main/git")?;
+
+    // Navigate across Installed (including Failed status card), Updates, Buckets, Config.
+    app.press("label:已安装")?;
+    app.wait_for("安装异常")?;
+    app.press("label:更新中心")?;
+    app.wait_for("更新中心")?;
+    app.press("label:仓库源")?;
+    app.wait_for("Bucket 仓库源")?;
+    app.press("label:选项配置")?;
+    app.wait_for("应用内快捷键 (Keymap)")?;
+
+    // Toggle reduce_motion OFF and restore Light mode.
+    app.press("id:toggle-runtime-reduced")?;
+    app.press("label:浅色模式")?;
+    assert!(app.screen().shows("Scoop 选项配置"));
+
+    Ok(())
+}
+
+#[component]
+fn MissingScoopTestApp() -> impl IntoElement {
+    store::seed_for_test(SearchIndex::new(vec![]), vec![], ScoopConfig::default());
+    store::set_missing_scoop_for_test(true);
+    bento::shell::desktop_window("Sundae", 880.0, 600.0, 48.0, || {
+        view()
+            .flex_1()
+            .bg(move || theme().background)
+            .text_color(move || theme().foreground)
+            .child(shell::screen())
+    })
+}
+
+#[test]
+fn missing_scoop_view_renders_and_copies_install_command() -> Result<(), String> {
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(1120.0), Points(720.0)),
+        environment: desktop_env(),
+        ..EngineConfig::new(Root::of::<MissingScoopTestApp>())
+    })
+    .map_err(|e| e.to_string())?;
+
+    app.wait_for("未检测到本地 Scoop 环境")?;
+    app.wait_for("irm get.scoop.sh | iex")?;
+    app.press("复制安装命令")?;
+    assert_eq!(app.screen().clipboard(), Some("irm get.scoop.sh | iex"));
+    app.wait_for("已复制 Scoop 安装命令")?;
+
+    // Config route remains accessible even when Scoop is absent.
+    app.press("label:选项配置")?;
+    app.wait_for("Scoop 选项配置")?;
+
+    Ok(())
+}

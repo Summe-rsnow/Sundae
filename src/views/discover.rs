@@ -1,20 +1,32 @@
 //! Discover view: instant search across thousands of Scoop bucket manifests,
-//! horizontal bucket filter chips, and a zero-jank `virtual_list` with zero
+//! horizontal bucket filter chips, and a zero-jank `list` with zero
 //! per-row local signals.
 
-use nsh_base::{button as base_button, theme};
+use bento::motion::{effective_duration_for, MotionToken};
+use nsh_base::button as base_button;
 use nsh_core::prelude::*;
 
 use crate::scoop::process::ScoopOp;
 use crate::store;
 use crate::ui::{
-    action_sm, empty_state, filter_chip, focus_ring, radius, search_input, status_badge,
-    ButtonKind, ValueTone,
+    action_sm, border_color, empty_state, filter_chip, focus_ring, radius_tier, status_badge,
+    sundae_search_input, surface_color, text_color_role, BorderRole, ButtonKind, RadiusTier,
+    SurfaceRole, TextRole, ValueTone,
 };
 
-pub fn discover_view() -> impl IntoElement {
+pub fn discover_view(search_input_ref: ElementRef) -> impl IntoElement {
     let results = computed(store::filtered_discover_packages);
     let buckets_memo = computed(store::buckets);
+
+    // Honor pending `search.focus` (`Ctrl+F`) routed from another tab.
+    effect(move || {
+        if store::pending_search_focus() {
+            store::request_pending_search_focus(false);
+            search_input_ref.focus();
+            let len = store::search_query_untracked().encode_utf16().count() as u32;
+            search_input_ref.set_selection(0, len);
+        }
+    });
 
     view()
         .flex_1()
@@ -41,7 +53,7 @@ pub fn discover_view() -> impl IntoElement {
                                         .role(AccessibilityRole::Header)
                                         .text_lg()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || theme().foreground),
+                                        .text_color(move || text_color_role(TextRole::Primary)),
                                 )
                                 .child(status_badge(
                                     move || format!("{} 项结果", results.with(Vec::len)),
@@ -49,7 +61,8 @@ pub fn discover_view() -> impl IntoElement {
                                 )),
                         )
                         .child(
-                            view().w(px(320.0)).child(search_input(
+                            view().w(px(320.0)).child(sundae_search_input(
+                                search_input_ref,
                                 store::search_query,
                                 "搜索软件名称、命令或描述 (如 git, ripgrep)…",
                                 "搜索软件",
@@ -105,11 +118,11 @@ pub fn discover_view() -> impl IntoElement {
             ),
         )
         .child(
-            // Virtualized package list (zero per-row local signals)
+            // Virtualized package list (zero per-row local signals, Motion 2.0 `H` hover)
             when(
                 move || !(store::is_indexing() && results.with(Vec::is_empty)),
                 move || {
-                    virtual_list(move || results.with(Vec::len), move |at| {
+                    list(move || results.with(Vec::len), move |at| {
                         let pkg = computed(move || {
                             results.with(|items| items.get(at.index()).cloned())
                         });
@@ -128,11 +141,13 @@ pub fn discover_view() -> impl IntoElement {
                             .items_center()
                             .justify_between()
                             .gap_3()
-                            .rounded(radius)
+                            .rounded(move || radius_tier(RadiusTier::Lg))
                             .border_1()
-                            .border_color(move || theme().border)
-                            .bg(move || theme().card)
-                            .hover(|s| s.bg(move || theme().muted))
+                            .border_color(move || border_color(BorderRole::Subtle))
+                            .bg(move || surface_color(SurfaceRole::Raised))
+                            .hover(|s| s.bg(move || surface_color(SurfaceRole::Inset)))
+                            .transition_colors()
+                            .duration(move || effective_duration_for(MotionToken::Hover))
                             .child(
                                 // Clickable package summary opening Package Detail Dialog
                                 base_button()
@@ -140,7 +155,7 @@ pub fn discover_view() -> impl IntoElement {
                                     .min_w(px(0.0))
                                     .items_start()
                                     .gap_1()
-                                    .rounded(px(4.0))
+                                    .rounded(move || radius_tier(RadiusTier::Sm))
                                     .focus_visible(focus_ring)
                                     .accessibility_label(move || {
                                         Some(SharedString::from(pkg.with(|p| {
@@ -169,7 +184,9 @@ pub fn discover_view() -> impl IntoElement {
                                                 })
                                                 .text_sm()
                                                 .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(move || theme().foreground),
+                                                .text_color(move || {
+                                                    text_color_role(TextRole::Primary)
+                                                }),
                                             )
                                             .child(status_badge(
                                                 move || {
@@ -191,7 +208,9 @@ pub fn discover_view() -> impl IntoElement {
                                                 })
                                                 .text_xs()
                                                 .tabular_nums()
-                                                .text_color(move || theme().muted_foreground),
+                                                .text_color(move || {
+                                                    text_color_role(TextRole::Secondary)
+                                                }),
                                             ),
                                     )
                                     .child(
@@ -205,7 +224,7 @@ pub fn discover_view() -> impl IntoElement {
                                         .w_full()
                                         .number_of_lines(1)
                                         .text_xs()
-                                        .text_color(move || theme().muted_foreground),
+                                        .text_color(move || text_color_role(TextRole::Secondary)),
                                     ),
                             )
                             .child(

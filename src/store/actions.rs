@@ -17,12 +17,13 @@ use super::getters::notices;
 use super::state::{
     about_open_sig, apply_loaded_state, begin_scan_pending, bucket_filter_sig, close_behavior_sig,
     commit_scan, configured_proxy_for_updater, detail_target_sig, discover_query_sig,
-    finish_scan_with_error, installed_query_sig, is_scan_seq_current, logs_sig, persist_prefs,
-    remove_bucket_target_sig, route_sig, set_env_missing, set_scoop_config, terminal_open_sig,
-    theme_mode_sig, uninstall_target_sig, update_status_sig, AboutOpenState, ActiveRoute,
-    BucketFilter, CloseBehaviorState, DetailTargetState, DiscoverQuery, InstalledQuery,
-    LogListState, RemoveBucketTargetState, Route, TerminalOpenState, ThemeModeState,
-    UninstallTargetState,
+    finish_scan_with_error, installed_query_sig, is_scan_seq_current, log_seq_sig, logs_sig,
+    pending_search_focus_sig, persist_prefs, remove_bucket_target_sig, route_history_sig,
+    route_sig, set_env_missing, set_scoop_config, terminal_open_sig, theme_mode_sig,
+    uninstall_target_sig, update_status_sig, AboutOpenState, ActiveRoute, BucketFilter,
+    CloseBehaviorState, DetailTargetState, DiscoverQuery, InstalledQuery, LogListState,
+    LogSeqState, PendingSearchFocus, RemoveBucketTargetState, Route, TerminalOpenState,
+    ThemeModeState, UninstallTargetState,
 };
 use super::tasks::enqueue_op;
 
@@ -79,6 +80,7 @@ fn spawn_scan_for_env(env: Option<ScoopEnv>, next_seq: u64) {
 /// Initializes store state on app startup without blocking the UI thread.
 pub fn load() {
     bento::shell::init_autostart("com.xcmm.sundae", Some("Sundae"));
+    super::keymap::load_persisted_keymap();
     let scan_seq = begin_scan_pending();
 
     spawn(async move {
@@ -181,7 +183,7 @@ pub fn check_for_updates() {
 
 /// Copies `value` to the system clipboard and awaits [`ClipboardWrite`] confirmation.
 pub fn copy_to_clipboard(value: impl Into<String>, ok_message: impl Into<String>) {
-    let answer = set_clipboard(value.into());
+    let answer = set_clipboard_text(value.into());
     let ok_msg = ok_message.into();
     spawn(async move {
         match answer.await {
@@ -198,7 +200,60 @@ pub fn copy_to_clipboard(value: impl Into<String>, ok_message: impl Into<String>
 // --- Navigation, Filter, Terminal & Dialog State Mutators ---
 
 pub fn set_route(route: Route) {
+    let current = route_sig().get_untracked().0;
+    if current == route {
+        return;
+    }
+    if current == Route::Config {
+        super::keymap::set_keymap_recording(false);
+    }
+    route_history_sig().update(|hist| {
+        if hist.0.len() >= 32 {
+            hist.0.remove(0);
+        }
+        hist.0.push(current);
+    });
     route_sig().set(ActiveRoute(route));
+}
+
+/// Handles `navigation.back` (`Alt+Left`): clears active filter/query on the current
+/// list view first, otherwise pops back to the previous route.
+pub fn navigate_back() {
+    let current = route_sig().get_untracked().0;
+    match current {
+        Route::Discover => {
+            if bucket_filter_sig().get_untracked().0.is_some() {
+                set_bucket_filter(None);
+                return;
+            }
+            if !discover_query_sig().get_untracked().0.is_empty() {
+                set_search_query("");
+                return;
+            }
+        }
+        Route::Installed => {
+            if !installed_query_sig().get_untracked().0.is_empty() {
+                set_installed_filter("");
+                return;
+            }
+        }
+        Route::Config => {
+            super::keymap::set_keymap_recording(false);
+        }
+        Route::Updates | Route::Buckets => {}
+    }
+    let mut prev = None;
+    route_history_sig().update(|hist| {
+        prev = hist.0.pop();
+    });
+    let target = prev.unwrap_or(Route::Discover);
+    if target != current {
+        route_sig().set(ActiveRoute(target));
+    }
+}
+
+pub fn request_pending_search_focus(pending: bool) {
+    pending_search_focus_sig().set(PendingSearchFocus(pending));
 }
 
 pub fn set_search_query(query: impl Into<String>) {
@@ -223,7 +278,10 @@ pub fn toggle_terminal() {
 }
 
 pub fn clear_logs() {
-    logs_sig().set(LogListState(Vec::new()));
+    batch(|| {
+        logs_sig().set(LogListState(Vec::new()));
+        log_seq_sig().set(LogSeqState(0));
+    });
 }
 
 pub fn set_theme_mode(mode: ThemeMode) {
