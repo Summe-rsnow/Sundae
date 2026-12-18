@@ -7,27 +7,27 @@
 
 use bento::keymap::{actions as keymap_actions, bind_desktop_keymap};
 use bento::motion::{
-    effective_duration_for, effective_scale, is_reduced_motion, trigger_layout_animation,
-    MotionToken, NAVIGATION_MS, NAVIGATION_SHIFT_PT, PRESS_SCALE,
+    MotionToken, NAVIGATION_MS, NAVIGATION_SHIFT_PT, PRESS_SCALE, effective_duration_for,
+    effective_scale, is_reduced_motion, trigger_layout_animation,
 };
 use bento::shell::{
-    autostart_tray_item, bind_close_handler, clear_window_progress, close_behavior_submenu,
-    confirm_close_dialog, remember_window_placement, restore_and_focus_window, set_window_progress,
-    title_bar_autostart_toggle, title_bar_brand_clickable, title_bar_right_with_theme,
-    title_bar_shell, toggle_window_fullscreen, WindowProgressState,
+    WindowProgressState, autostart_tray_item, bind_aux_navigation, bind_close_handler,
+    clear_window_progress, close_behavior_submenu, confirm_close_dialog, remember_window_placement,
+    restore_and_focus_window, set_window_progress, title_bar_autostart_toggle,
+    title_bar_brand_clickable, title_bar_right_with_theme, title_bar_shell,
+    toggle_window_fullscreen,
 };
 use nsh_base::{button as base_button, theme};
-use nsh_core::element::desktop::{current_window, quit, set_tray, tray, MenuItem};
+use nsh_core::element::desktop::{MenuItem, current_window, quit, set_tray, tray};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use crate::dialogs;
-use crate::store::{self, Route};
+use crate::store::{self, InstalledFilterMode, Route};
 use crate::ui::{
-    action_busy, border_color, card, color, control_color, focus_ring, icons, radius_tier,
-    sidebar_nav_item, status_badge, surface_color, terminal_drawer, text_color_role, BorderRole,
-    ButtonKind, ControlDensity, ControlRole, IconKind, RadiusTier, SurfaceRole, TextRole,
-    ValueTone,
+    BorderRole, ButtonKind, ControlDensity, ControlRole, IconKind, RadiusTier, SurfaceRole,
+    TextRole, ValueTone, action_busy, border_color, card, color, control_color, focus_ring, icons,
+    radius_tier, sidebar_nav_item, status_badge, surface_color, terminal_drawer, text_color_role,
 };
 use crate::views;
 
@@ -76,7 +76,7 @@ pub fn screen() -> impl IntoElement {
                         let len = store::installed_filter_untracked().encode_utf16().count() as u32;
                         installed_search_ref.set_selection(0, len);
                     }
-                    Route::Updates | Route::Buckets | Route::Config => {
+                    Route::Buckets | Route::Config => {
                         store::request_pending_search_focus(true);
                         store::set_route(Route::Discover);
                     }
@@ -149,7 +149,8 @@ pub fn screen() -> impl IntoElement {
                         .on_select(move || restore_and_focus_window(&show_win)),
                     MenuItem::new("检查软件更新").on_select(move || {
                         restore_and_focus_window(&updates_win);
-                        store::set_route(Route::Updates);
+                        store::set_installed_filter_mode(InstalledFilterMode::Updatable);
+                        store::set_route(Route::Installed);
                         store::refresh_all();
                     }),
                     MenuItem::new("关于与检查更新…").on_select(move || {
@@ -272,11 +273,7 @@ fn title_bar() -> impl IntoElement {
             store::toggle_terminal,
         ));
 
-    let right = title_bar_right_with_theme(
-        right_actions,
-        store::theme_mode,
-        store::set_theme_mode,
-    );
+    let right = title_bar_right_with_theme(right_actions, store::theme_mode, store::set_theme_mode);
 
     title_bar_shell(48.0, left, center, right).bg(move || theme().sidebar)
 }
@@ -306,15 +303,11 @@ fn sidebar() -> impl IntoElement {
                     move || store::active_route() == Route::Installed,
                     icons::PACKAGE,
                     "已安装",
-                    || Some(store::installed_count()),
+                    || {
+                        let count = store::updates_count();
+                        if count > 0 { Some(count) } else { None }
+                    },
                     || store::set_route(Route::Installed),
-                ))
-                .child(sidebar_nav_item(
-                    move || store::active_route() == Route::Updates,
-                    icons::ARROW_UP_CIRCLE,
-                    "更新中心",
-                    || Some(store::updates_count()),
-                    || store::set_route(Route::Updates),
                 ))
                 .child(sidebar_nav_item(
                     move || store::active_route() == Route::Buckets,
@@ -426,7 +419,10 @@ fn sidebar() -> impl IntoElement {
         )
 }
 
-fn workspace(discover_search_ref: ElementRef, installed_search_ref: ElementRef) -> impl IntoElement {
+fn workspace(
+    discover_search_ref: ElementRef,
+    installed_search_ref: ElementRef,
+) -> impl IntoElement {
     let show_missing = move || store::is_missing_scoop() && store::active_route() != Route::Config;
 
     // Motion 2.0 `N` page fade + subtle vertical shift on route switches (skipped on mount & reduced motion).
@@ -456,40 +452,40 @@ fn workspace(discover_search_ref: ElementRef, installed_search_ref: ElementRef) 
         }
     });
 
-    view()
-        .flex_1()
-        .min_w(px(0.0))
-        .h_full()
-        .bg(move || surface_color(SurfaceRole::Base))
-        .child(
-            view()
-                .flex_1()
-                .min_h(px(0.0))
-                .bind_opacity(&nav_opacity)
-                .bind_translate_y(&nav_y)
-                .child(when(show_missing, missing_scoop_view))
-                .child(when(
-                    move || !show_missing() && store::active_route() == Route::Discover,
-                    move || views::discover_view(discover_search_ref),
-                ))
-                .child(when(
-                    move || !show_missing() && store::active_route() == Route::Installed,
-                    move || views::installed_view(installed_search_ref),
-                ))
-                .child(when(
-                    move || !show_missing() && store::active_route() == Route::Updates,
-                    views::updates_view,
-                ))
-                .child(when(
-                    move || !show_missing() && store::active_route() == Route::Buckets,
-                    views::buckets_view,
-                ))
-                .child(when(
-                    move || store::active_route() == Route::Config,
-                    views::config_view,
-                )),
-        )
-        .child(when(store::terminal_open, terminal_drawer))
+    bind_aux_navigation(
+        view()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .bg(move || surface_color(SurfaceRole::Base))
+            .child(
+                view()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .bind_opacity(&nav_opacity)
+                    .bind_translate_y(&nav_y)
+                    .child(when(show_missing, missing_scoop_view))
+                    .child(when(
+                        move || !show_missing() && store::active_route() == Route::Discover,
+                        move || views::discover_view(discover_search_ref),
+                    ))
+                    .child(when(
+                        move || !show_missing() && store::active_route() == Route::Installed,
+                        move || views::installed_view(installed_search_ref),
+                    ))
+                    .child(when(
+                        move || !show_missing() && store::active_route() == Route::Buckets,
+                        views::buckets_view,
+                    ))
+                    .child(when(
+                        move || store::active_route() == Route::Config,
+                        views::config_view,
+                    )),
+            )
+            .child(when(store::terminal_open, terminal_drawer)),
+        store::navigate_back,
+        || {},
+    )
 }
 
 fn missing_scoop_view() -> impl IntoElement {

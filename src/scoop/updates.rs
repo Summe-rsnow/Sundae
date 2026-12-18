@@ -20,18 +20,17 @@ impl UpdatesManager {
                 continue;
             }
 
-            if let Some(manifest) = index.find_in_bucket(&app.name, app.bucket.as_deref()) {
-                if manifest.version != "Unknown"
-                    && app.version != "Unknown"
-                    && manifest.version != app.version
-                {
-                    updates.push(AppUpdate {
-                        name: app.name.clone(),
-                        current_version: app.version.clone(),
-                        latest_version: manifest.version.clone(),
-                        bucket: manifest.bucket.clone(),
-                    });
-                }
+            if let Some(manifest) = index.find_in_bucket(&app.name, app.bucket.as_deref())
+                && manifest.version != "Unknown"
+                && app.version != "Unknown"
+                && manifest.version != app.version
+            {
+                updates.push(AppUpdate {
+                    name: app.name.clone(),
+                    current_version: app.version.clone(),
+                    latest_version: manifest.version.clone(),
+                    bucket: manifest.bucket.clone(),
+                });
             }
         }
 

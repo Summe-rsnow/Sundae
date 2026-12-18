@@ -74,10 +74,10 @@ impl PackageManifest {
                         Value::Array(inner) => {
                             // Format: ["target.exe", "alias.exe", ...]
                             for alias in inner {
-                                if let Value::String(s) = alias {
-                                    if !bins.contains(&s) {
-                                        bins.push(s);
-                                    }
+                                if let Value::String(s) = alias
+                                    && !bins.contains(&s)
+                                {
+                                    bins.push(s);
                                 }
                             }
                         }

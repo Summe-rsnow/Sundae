@@ -12,14 +12,15 @@ use crate::scoop::scanner::SearchIndex;
 use crate::scoop::updates::UpdatesManager;
 
 use super::state::{
-    close_behavior_sig, index_sig, indexing_sig, installed_sig, log_seq_sig, logs_sig,
-    missing_scoop_sig, pending_count_sig, pending_search_focus_sig, route_history_sig, route_sig,
-    running_label_sig, scoop_config_sig, task_batch_completed_sig, task_batch_total_sig,
-    task_error_flash_sig, task_running_sig, terminal_open_sig, updates_sig, ActiveRoute,
-    CloseBehaviorState, IndexState, IndexingState, InstalledState, LogListState, LogSeqState,
+    ActiveRoute, CloseBehaviorState, IndexState, IndexingState, InstalledFilterMode,
+    InstalledFilterModeState, InstalledQuery, InstalledState, LogListState, LogSeqState,
     MissingScoopState, PendingCountState, PendingSearchFocus, Route, RouteHistory,
     RunningTaskLabel, ScoopConfigState, TaskBatchCompleted, TaskBatchTotal, TaskErrorFlash,
-    TaskRunningState, TerminalOpenState, UpdatesState,
+    TaskRunningState, TerminalOpenState, UpdatesState, close_behavior_sig, index_sig, indexing_sig,
+    installed_filter_mode_sig, installed_query_sig, installed_sig, log_seq_sig, logs_sig,
+    missing_scoop_sig, pending_count_sig, pending_search_focus_sig, route_history_sig, route_sig,
+    running_label_sig, scoop_config_sig, task_batch_completed_sig, task_batch_total_sig,
+    task_error_flash_sig, task_running_sig, terminal_open_sig, updates_sig,
 };
 
 static TEST_LOG_ID: AtomicU64 = AtomicU64::new(1);
@@ -33,6 +34,8 @@ pub fn seed_for_test(index: SearchIndex, installed: Vec<InstalledApp>, config: S
         route_sig().set(ActiveRoute(Route::Discover));
         route_history_sig().set(RouteHistory(Vec::new()));
         pending_search_focus_sig().set(PendingSearchFocus(false));
+        installed_query_sig().set(InstalledQuery(String::new()));
+        installed_filter_mode_sig().set(InstalledFilterModeState(InstalledFilterMode::All));
         close_behavior_sig().set(CloseBehaviorState(CloseBehavior::Ask));
         missing_scoop_sig().set(MissingScoopState(false));
         indexing_sig().set(IndexingState(false));

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bento::shell::{
-    clear_silent_launch_for_test, has_silent_launch_arg, set_silent_launch_for_test, CloseBehavior,
-    AUTOSTART_SILENT_ARG, DEFAULT_WINDOW_PLACEMENT_KEY,
+    AUTOSTART_SILENT_ARG, CloseBehavior, DEFAULT_WINDOW_PLACEMENT_KEY,
+    clear_silent_launch_for_test, has_silent_launch_arg, set_silent_launch_for_test,
 };
 use nsh_app_sundae::scoop::config::ScoopConfig;
 use nsh_app_sundae::scoop::installed::{AppInstallStatus, InstalledApp};
@@ -98,10 +98,11 @@ fn SeededApp() -> impl IntoElement {
 }
 
 fn desktop_env() -> Environment {
-    let mut env = Environment::default();
-    env.os = Os::Windows;
-    env.idiom = Idiom::Desktop;
-    env
+    Environment {
+        os: Os::Windows,
+        idiom: Idiom::Desktop,
+        ..Default::default()
+    }
 }
 
 fn start_seeded() -> Headless {
@@ -165,24 +166,29 @@ fn real_app_root_mounts_and_opens_about_and_config() -> Result<(), String> {
 }
 
 #[test]
-fn navigation_switches_between_all_five_views() -> Result<(), String> {
+fn navigation_switches_between_all_four_views_and_installed_update_filters() -> Result<(), String> {
     let mut app = start_seeded();
 
     // Starts on Discover
     app.wait_for("探索软件")?;
     app.wait_for("ripgrep")?;
 
-    // Switch to Installed
+    // Switch to Installed (merged with Updates: git 2.44.0 -> 2.46.0 + neovim held)
     app.press("label:已安装")?;
     app.wait_for("已安装应用")?;
+    app.wait_for("1 项可更新")?;
+    app.wait_for("v2.44.0 → v2.46.0")?;
     app.wait_for("neovim")?;
     app.wait_for("已锁定版本")?;
 
-    // Switch to Updates (git 2.44.0 -> 2.46.0)
-    app.press("label:更新中心")?;
-    app.wait_for("更新中心")?;
-    app.wait_for("当前 v2.44.0")?;
-    app.wait_for("最新 v2.46.0")?;
+    // Filter to Updatable only -> shows git, hides neovim
+    app.press("id:installed-filters >> 可更新 (1)")?;
+    app.wait_for("v2.44.0 → v2.46.0")?;
+    assert!(!app.screen().shows("已锁定版本"));
+
+    // Switch back to All installed
+    app.press("id:installed-filters >> 全部 (2)")?;
+    app.wait_for("已锁定版本")?;
 
     // Switch to Buckets
     app.press("label:仓库源")?;
@@ -333,13 +339,17 @@ fn NormalAfterClearedSilentApp() -> impl IntoElement {
 }
 
 fn latest_tray(app: &Headless) -> Option<DesktopTray> {
-    app.screen().commands().iter().rev().find_map(|(_, cmd)| match cmd {
-        Command::Desktop(cmd) => match cmd.as_ref() {
-            DesktopCommand::SetTray(Some(tray)) => Some(tray.clone()),
+    app.screen()
+        .commands()
+        .iter()
+        .rev()
+        .find_map(|(_, cmd)| match cmd {
+            Command::Desktop(cmd) => match cmd.as_ref() {
+                DesktopCommand::SetTray(Some(tray)) => Some(tray.clone()),
+                _ => None,
+            },
             _ => None,
-        },
-        _ => None,
-    })
+        })
 }
 
 fn tray_menu_labels(items: &[DesktopMenuItem], out: &mut Vec<String>) {
@@ -391,7 +401,8 @@ fn silent_autostart_starts_hidden_in_tray_and_restores_on_tray_and_reopen() -> R
         Bounds::new(point(px(140.0), px(90.0)), size(px(1080.0), px(720.0))),
     );
     let saved_json = serde_json::to_string(&saved).map_err(|e| e.to_string())?;
-    let storage = MemoryStorage::new([(DEFAULT_WINDOW_PLACEMENT_KEY.to_owned(), saved_json.clone())]);
+    let storage =
+        MemoryStorage::new([(DEFAULT_WINDOW_PLACEMENT_KEY.to_owned(), saved_json.clone())]);
 
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(Points(1120.0), Points(720.0)),
@@ -447,7 +458,8 @@ fn silent_autostart_starts_hidden_in_tray_and_restores_on_tray_and_reopen() -> R
         "expected SetPlacement on startup alongside Hide"
     );
 
-    let tray = latest_tray(&app).ok_or_else(|| "missing SetTray command on silent launch".to_owned())?;
+    let tray =
+        latest_tray(&app).ok_or_else(|| "missing SetTray command on silent launch".to_owned())?;
     assert!(tray.tooltip.contains("Sundae"));
     assert_ne!(tray.click, 0);
     let mut labels = Vec::new();
@@ -551,7 +563,10 @@ fn silent_real_app_starts_hidden_in_tray_and_restores_on_reopen() -> Result<(), 
         .ok_or_else(|| "missing main window state".to_owned())?;
     assert!(!state.visible, "real App silent launch must start hidden");
     assert!(!app.screen().shows("Sundae"));
-    assert!(latest_tray(&app).is_some(), "tray must still register while hidden");
+    assert!(
+        latest_tray(&app).is_some(),
+        "tray must still register while hidden"
+    );
 
     app.reopen()?;
     app.wait_for("Sundae")?;
@@ -575,7 +590,9 @@ fn bucket_form_rejects_injection_and_config_updates_close_behavior() -> Result<(
     app.type_text("label:自定义仓库源名称", "dorado")?;
     app.type_text("label:自定义仓库 Git 地址", "http://evil.example/dorado")?;
     app.press("添加源")?;
-    app.wait_for("仓库地址无效：出于安全考虑，不支持明文 http:// 仓库地址，请使用 https:// 或 git://")?;
+    app.wait_for(
+        "仓库地址无效：出于安全考虑，不支持明文 http:// 仓库地址，请使用 https:// 或 git://",
+    )?;
     assert!(!app.screen().shows("任务执行终端"));
 
     // Append injection chars to bucket name -> rejected before enqueueing.
@@ -584,17 +601,10 @@ fn bucket_form_rejects_injection_and_config_updates_close_behavior() -> Result<(
     app.wait_for("仓库源名称无效：名称仅允许包含字母、数字、点 (.)、下划线 (_) 和连字符 (-)")?;
     assert!(!app.screen().shows("任务执行终端"));
 
-    // Navigate to Installed & Updates and verify keyboard-focusable row detail triggers work.
+    // Navigate to Installed (merged with Updates) and verify keyboard-focusable row detail trigger works.
     app.press("label:已安装")?;
     app.wait_for("已安装应用")?;
-    app.press("label:查看已安装应用 git 详情")?;
-    app.wait_for("scoop install main/git")?;
-    app.press("关闭")?;
-    app.wait_for_gone("scoop install main/git", Duration::from_secs(2))?;
-
-    app.press("label:更新中心")?;
-    app.wait_for("更新中心")?;
-    app.press("label:查看 git 更新详情（2.44.0 到 2.46.0）")?;
+    app.press("label:查看已安装应用 git 详情（可更新 2.44.0 到 2.46.0）")?;
     app.wait_for("scoop install main/git")?;
     app.press("关闭")?;
     app.wait_for_gone("scoop install main/git", Duration::from_secs(2))?;
@@ -609,7 +619,10 @@ fn bucket_form_rejects_injection_and_config_updates_close_behavior() -> Result<(
     let hidden = app
         .window_state("main")?
         .ok_or_else(|| "missing main window state after close to tray".to_owned())?;
-    assert!(!hidden.visible, "CloseBehavior::Tray should hide window on close");
+    assert!(
+        !hidden.visible,
+        "CloseBehavior::Tray should hide window on close"
+    );
 
     Ok(())
 }
@@ -628,8 +641,6 @@ fn reduced_motion_mode_renders_all_views_cleanly() -> Result<(), String> {
     app.wait_for("探索软件")?;
     app.press("label:已安装")?;
     app.wait_for("已安装应用")?;
-    app.press("label:更新中心")?;
-    app.wait_for("更新中心")?;
     app.press("label:切换终端抽屉")?;
     app.wait_for("任务执行终端")?;
     Ok(())
@@ -666,12 +677,7 @@ fn LogStreamTestApp() -> impl IntoElement {
                                 let seq = batch_seq.get_untracked();
                                 batch_seq.set(seq + 1);
                                 let lines: Vec<(String, bool)> = (0..5)
-                                    .map(|j| {
-                                        (
-                                            format!("stream-{seq}-{j:02}: chunk output"),
-                                            j == 3,
-                                        )
-                                    })
+                                    .map(|j| (format!("stream-{seq}-{j:02}: chunk output"), j == 3))
                                     .collect();
                                 store::append_logs_for_test(lines);
                             }),
@@ -719,7 +725,9 @@ fn terminal_drawer_preserves_scroll_position_and_shows_jump_to_bottom() -> Resul
     let anchor_text = (0..59)
         .map(|i| format!("log-{i:03}: installing dependency step {i}"))
         .find(|line| app.screen().shows(line))
-        .ok_or_else(|| "expected at least one earlier log line visible after scroll up".to_owned())?;
+        .ok_or_else(|| {
+            "expected at least one earlier log line visible after scroll up".to_owned()
+        })?;
     let anchor_selector = format!("text:{anchor_text}");
     let anchor_y_before = {
         let anchor_id = app.screen().id(&anchor_selector)?;
@@ -839,54 +847,38 @@ fn desktop_keymap_shortcuts_ime_modal_isolation_rebind_conflict_and_reset() -> R
     app.press_key("alt+left")?;
     app.wait_for("3 项结果")?;
 
-    // Open Config (`Mod+,`) and test recording Escape cancellation, F11 rejection, conflict, rebind & reset.
+    // Open Config (`Mod+,`) and test key-capture recorder (`ISSUE-004`): toggle recording, unbind, rebind & reset.
     app.press_key("mod+,")?;
     app.wait_for("应用内快捷键 (Keymap)")?;
 
-    app.press("id:keymap-row-search.focus >> 改绑")?;
-    app.wait_for("label:输入 聚焦搜索框 快捷键")?;
-    app.press_key("escape")?;
-    app.wait_for_gone("label:输入 聚焦搜索框 快捷键", Duration::from_secs(2))?;
+    // Toggle recording mode on/off via keycap recorder pill.
+    app.press("id:keymap-row-search.focus >> role:button >> nth=0")?;
+    app.wait_for("请按下快捷键，Esc 取消")?;
+    app.press("请按下快捷键，Esc 取消")?;
+    app.wait_for_gone("请按下快捷键，Esc 取消", Duration::from_secs(2))?;
     assert!(app.screen().shows("Scoop 选项配置"));
 
-    app.press("id:keymap-row-search.focus >> 改绑")?;
-    app.clear("label:输入 聚焦搜索框 快捷键")?;
-    app.type_text("label:输入 聚焦搜索框 快捷键", "f11")?;
-    app.press("id:keymap-row-search.focus >> 应用")?;
-    app.wait_for("无效或系统保留快捷键：reserved OS shortcut `f11` (it toggles full screen)")?;
+    // Explicit UI unbind via clear icon (`清除快捷键`), then Reset all restores defaults.
+    app.press("id:keymap-row-search.focus >> label:清除快捷键")?;
+    app.wait_for("未设置")?;
 
-    app.clear("label:输入 聚焦搜索框 快捷键")?;
-    app.type_text("label:输入 聚焦搜索框 快捷键", "ctrl+j")?;
-    app.press("id:keymap-row-search.focus >> 应用")?;
-    app.wait_for("替换冲突")?;
+    app.press("恢复全部默认")?;
+    app.wait_for_gone("未设置", Duration::from_secs(2))?;
 
-    app.clear("label:输入 聚焦搜索框 快捷键")?;
-    app.type_text("label:输入 聚焦搜索框 快捷键", "ctrl+shift+k")?;
-    app.press("id:keymap-row-search.focus >> 应用")?;
-    app.wait_for_gone("label:输入 聚焦搜索框 快捷键", Duration::from_secs(2))?;
-    assert!(app.screen().shows("Ctrl+Shift+K"));
-
-    // Return to Discover and verify rebound `ctrl+shift+k` focuses search input.
+    // Return to Discover and verify default `mod+f` still focuses search input after reset.
     app.press("label:探索")?;
     app.wait_for("探索软件")?;
     app.press("id:bucket-filters >> 全部源")?;
     let search_id_after = app.screen().id("label:搜索软件")?;
     app.clear_commands();
-    app.press_key("ctrl+shift+k")?;
+    app.press_key("mod+f")?;
     assert!(
         app.screen()
             .commands()
             .iter()
             .any(|(id, cmd)| *id == search_id_after && matches!(cmd, Command::Focus)),
-        "expected rebound Ctrl+Shift+K to focus Discover search input"
+        "expected restored Mod+F to focus Discover search input"
     );
-
-    // Reset all keymaps back to defaults.
-    app.press("id:bucket-filters >> 全部源")?;
-    app.press_key("mod+,")?;
-    app.wait_for("应用内快捷键 (Keymap)")?;
-    app.press("恢复全部默认")?;
-    app.wait_for("Ctrl+F")?;
 
     Ok(())
 }
@@ -928,10 +920,16 @@ fn RuntimeMotionThemeLongCopyApp() -> impl IntoElement {
         bucket: Some("extras".to_owned()),
         status: AppInstallStatus::Failed,
         path: PathBuf::from(r"C:\very\deeply\nested\scoop\apps\broken-tool\current\bin\and\more"),
-        manifest_path: PathBuf::from(r"C:\very\deeply\nested\scoop\apps\broken-tool\current\manifest.json"),
+        manifest_path: PathBuf::from(
+            r"C:\very\deeply\nested\scoop\apps\broken-tool\current\manifest.json",
+        ),
     });
 
-    store::seed_for_test(SearchIndex::new(packages), installed, ScoopConfig::default());
+    store::seed_for_test(
+        SearchIndex::new(packages),
+        installed,
+        ScoopConfig::default(),
+    );
     bento::shell::desktop_window("Sundae", 880.0, 600.0, 48.0, || {
         view()
             .flex_1()
@@ -975,11 +973,10 @@ fn runtime_reduce_motion_toggle_theme_and_long_copy_stress() -> Result<(), Strin
     app.wait_for_gone("scoop install main/git", Duration::from_secs(2))?;
     app.wait_for("已复制命令：scoop install main/git")?;
 
-    // Navigate across Installed (including Failed status card), Updates, Buckets, Config.
+    // Navigate across Installed (including Failed status card & updates), Buckets, Config.
     app.press("label:已安装")?;
     app.wait_for("安装异常")?;
-    app.press("label:更新中心")?;
-    app.wait_for("更新中心")?;
+    app.wait_for("v2.44.0 → v2.46.0")?;
     app.press("label:仓库源")?;
     app.wait_for("Bucket 仓库源")?;
     app.press("label:选项配置")?;

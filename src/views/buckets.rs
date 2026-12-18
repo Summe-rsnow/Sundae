@@ -3,14 +3,14 @@
 //! Uses `each` for the small bounded lists and opens `confirm_remove_bucket_dialog`
 //! before any destructive `scoop bucket rm`.
 
-use bento::motion::{trigger_layout_animation, MotionToken};
+use bento::motion::{MotionToken, trigger_layout_animation};
 use nsh_core::prelude::*;
 
-use crate::scoop::process::{validate_bucket_url, validate_scoop_name, ScoopOp};
+use crate::scoop::process::{ScoopOp, validate_bucket_url, validate_scoop_name};
 use crate::store;
 use crate::ui::{
-    action, action_busy, action_sm, card, focus_ring, icons, section_header, status_badge,
-    text_color_role, text_field, ButtonKind, TextRole, ValueTone,
+    ButtonKind, TextRole, ValueTone, action, action_busy, action_sm, card, focus_ring, icons,
+    page_scroll_body, section_header, status_badge, text_color_role, text_field,
 };
 
 const POPULAR_BUCKETS: &[(&str, &str)] = &[
@@ -40,11 +40,12 @@ pub fn buckets_view() -> impl IntoElement {
     view()
         .flex_1()
         .h_full()
-        .p_5()
         .gap_4()
         .child(
             // Header
             view()
+                .px_5()
+                .pt_5()
                 .flex_row()
                 .items_center()
                 .justify_between()
@@ -73,11 +74,12 @@ pub fn buckets_view() -> impl IntoElement {
                     || store::enqueue_op(ScoopOp::BucketUpdate),
                 )),
         )
-        .child(
-            scroll().flex_1().child(
-                view()
-                    .gap_5()
-                    .pr_2()
+        .child(page_scroll_body(
+            20.0,
+            20.0,
+            view()
+                .w_full()
+                .gap_5()
                     .child(
                         // Section 1: Added Buckets
                         view()
@@ -304,6 +306,5 @@ pub fn buckets_view() -> impl IntoElement {
                                     })),
                             ),
                     ),
-            ),
-        )
+            ))
 }

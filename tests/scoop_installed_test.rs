@@ -86,7 +86,13 @@ fn test_installed_scanning_and_update_detection() {
     // Toggle hold flag via pure Rust helper
     assert!(InstalledManager::set_hold_flag(&nvim_current, false).unwrap());
     let rescanned = InstalledManager::scan_installed(&env);
-    assert!(!rescanned.iter().find(|a| a.name == "neovim").unwrap().is_held());
+    assert!(
+        !rescanned
+            .iter()
+            .find(|a| a.name == "neovim")
+            .unwrap()
+            .is_held()
+    );
     assert!(InstalledManager::set_hold_flag(&nvim_current, true).unwrap());
 
     // Create a SearchIndex where git has newer version 2.44.0 and neovim has 0.10.0

@@ -15,15 +15,15 @@ use crate::scoop::updates::{AppUpdate, UpdatesManager};
 
 use super::getters::notices;
 use super::state::{
-    about_open_sig, apply_loaded_state, begin_scan_pending, bucket_filter_sig, close_behavior_sig,
-    commit_scan, configured_proxy_for_updater, detail_target_sig, discover_query_sig,
-    finish_scan_with_error, installed_query_sig, is_scan_seq_current, log_seq_sig, logs_sig,
-    pending_search_focus_sig, persist_prefs, remove_bucket_target_sig, route_history_sig,
-    route_sig, set_env_missing, set_scoop_config, terminal_open_sig, theme_mode_sig,
-    uninstall_target_sig, update_status_sig, AboutOpenState, ActiveRoute, BucketFilter,
-    CloseBehaviorState, DetailTargetState, DiscoverQuery, InstalledQuery, LogListState,
+    AboutOpenState, ActiveRoute, BucketFilter, CloseBehaviorState, DetailTargetState,
+    DiscoverQuery, InstalledFilterMode, InstalledFilterModeState, InstalledQuery, LogListState,
     LogSeqState, PendingSearchFocus, RemoveBucketTargetState, Route, TerminalOpenState,
-    ThemeModeState, UninstallTargetState,
+    ThemeModeState, UninstallTargetState, about_open_sig, apply_loaded_state, begin_scan_pending,
+    bucket_filter_sig, close_behavior_sig, commit_scan, configured_proxy_for_updater,
+    detail_target_sig, discover_query_sig, finish_scan_with_error, installed_filter_mode_sig,
+    installed_query_sig, is_scan_seq_current, log_seq_sig, logs_sig, pending_search_focus_sig,
+    persist_prefs, remove_bucket_target_sig, route_history_sig, route_sig, set_env_missing,
+    set_scoop_config, terminal_open_sig, theme_mode_sig, uninstall_target_sig, update_status_sig,
 };
 use super::tasks::enqueue_op;
 
@@ -236,11 +236,15 @@ pub fn navigate_back() {
                 set_installed_filter("");
                 return;
             }
+            if installed_filter_mode_sig().get_untracked().0 != InstalledFilterMode::All {
+                set_installed_filter_mode(InstalledFilterMode::All);
+                return;
+            }
         }
         Route::Config => {
             super::keymap::set_keymap_recording(false);
         }
-        Route::Updates | Route::Buckets => {}
+        Route::Buckets => {}
     }
     let mut prev = None;
     route_history_sig().update(|hist| {
@@ -266,6 +270,10 @@ pub fn set_bucket_filter(bucket: Option<String>) {
 
 pub fn set_installed_filter(query: impl Into<String>) {
     installed_query_sig().set(InstalledQuery(query.into()));
+}
+
+pub fn set_installed_filter_mode(mode: InstalledFilterMode) {
+    installed_filter_mode_sig().set(InstalledFilterModeState(mode));
 }
 
 pub fn set_terminal_open(open: bool) {

@@ -5,7 +5,8 @@ use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
 pub const BRAND_MARK: &str = include_str!("../../assets/logo-mark.svg");
-static TRAY_ICON: CachedTrayIcon = CachedTrayIcon::new(include_bytes!("../../assets/tray-icon.png"));
+static TRAY_ICON: CachedTrayIcon =
+    CachedTrayIcon::new(include_bytes!("../../assets/tray-icon.png"));
 
 /// Renders the full-color Sundae brand mark.
 pub fn brand_mark(size: f32) -> impl IntoElement {

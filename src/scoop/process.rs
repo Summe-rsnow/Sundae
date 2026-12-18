@@ -1,12 +1,15 @@
 use base64::Engine;
-use parking_lot::Mutex;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 use crate::scoop::env::ScoopEnv;
 
@@ -46,7 +49,9 @@ pub fn validate_bucket_url(url: &str) -> Result<(), String> {
     if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("仓库地址不能包含空白或控制字符".to_owned());
     }
-    const FORBIDDEN_CHARS: &[char] = &['\'', '"', '`', '$', ';', '|', '&', '<', '>', '(', ')', '{', '}', '*', '?'];
+    const FORBIDDEN_CHARS: &[char] = &[
+        '\'', '"', '`', '$', ';', '|', '&', '<', '>', '(', ')', '{', '}', '*', '?',
+    ];
     if url.chars().any(|c| FORBIDDEN_CHARS.contains(&c)) {
         return Err("仓库地址包含不允许的特殊字符".to_owned());
     }
@@ -62,7 +67,9 @@ pub fn validate_bucket_url(url: &str) -> Result<(), String> {
     }
 
     if url.starts_with("http://") {
-        return Err("出于安全考虑，不支持明文 http:// 仓库地址，请使用 https:// 或 git://".to_owned());
+        return Err(
+            "出于安全考虑，不支持明文 http:// 仓库地址，请使用 https:// 或 git://".to_owned(),
+        );
     }
 
     let path = Path::new(url);
@@ -172,10 +179,7 @@ fn ps_single_quote(value: &str) -> String {
 pub fn encode_powershell_script(args: &[String]) -> String {
     let quoted_args: Vec<String> = args.iter().map(|a| ps_single_quote(a)).collect();
     let script = format!("& scoop {}", quoted_args.join(" "));
-    let utf16_bytes: Vec<u8> = script
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
+    let utf16_bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     base64::engine::general_purpose::STANDARD.encode(utf16_bytes)
 }
 
@@ -194,7 +198,10 @@ fn resolve_scoop_ps1() -> Option<PathBuf> {
 }
 
 /// Builds a safe OS [`Command`] for `op` without ever passing `-Command` string evaluation.
-pub fn build_scoop_command(op: &ScoopOp, scoop_ps1: Option<&Path>) -> Result<Option<Command>, String> {
+pub fn build_scoop_command(
+    op: &ScoopOp,
+    scoop_ps1: Option<&Path>,
+) -> Result<Option<Command>, String> {
     op.validate()?;
     match op {
         ScoopOp::Custom(args) => {
@@ -287,14 +294,14 @@ impl TaskQueue {
                             is_err: bool| {
                 let id = id_counter.fetch_add(1, Ordering::Relaxed);
                 let line = LogLine { id, text, is_err };
-                let mut subs = subs_arc.lock();
+                let mut subs = lock_unpoisoned(subs_arc);
                 subs.retain(|sub| sub.send(line.clone()).is_ok());
             };
 
             while let Ok(op) = receiver.recv() {
                 let broadcast_status = |st: TaskStatus| {
-                    *worker_status.lock() = st.clone();
-                    let mut subs = worker_status_subs.lock();
+                    *lock_unpoisoned(&worker_status) = st.clone();
+                    let mut subs = lock_unpoisoned(&worker_status_subs);
                     subs.retain(|sub| sub.send(st.clone()).is_ok());
                 };
 
@@ -344,7 +351,7 @@ impl TaskQueue {
                 let stdout = child.stdout.take();
                 let stderr = child.stderr.take();
 
-                *worker_child.lock() = Some(child);
+                *lock_unpoisoned(&worker_child) = Some(child);
 
                 let log_subs_out = Arc::clone(&worker_subscribers);
                 let id_out = Arc::clone(&worker_log_id);
@@ -358,7 +365,7 @@ impl TaskQueue {
                                 text: line,
                                 is_err: false,
                             };
-                            let mut subs = log_subs_out.lock();
+                            let mut subs = lock_unpoisoned(&log_subs_out);
                             subs.retain(|sub| sub.send(entry.clone()).is_ok());
                         }
                     }
@@ -376,7 +383,7 @@ impl TaskQueue {
                                 text: line,
                                 is_err: true,
                             };
-                            let mut subs = log_subs_err.lock();
+                            let mut subs = lock_unpoisoned(&log_subs_err);
                             subs.retain(|sub| sub.send(entry.clone()).is_ok());
                         }
                     }
@@ -386,7 +393,7 @@ impl TaskQueue {
                 let _ = stderr_thread.join();
 
                 let exit_status = {
-                    let mut lock = worker_child.lock();
+                    let mut lock = lock_unpoisoned(&worker_child);
                     if let Some(mut c) = lock.take() {
                         c.wait().ok()
                     } else {
@@ -443,7 +450,7 @@ impl TaskQueue {
     }
 
     pub fn cancel_current(&self) {
-        let mut lock = self.active_child.lock();
+        let mut lock = lock_unpoisoned(&self.active_child);
         if let Some(mut child) = lock.take() {
             #[cfg(target_os = "windows")]
             {
@@ -459,12 +466,12 @@ impl TaskQueue {
 
     pub fn subscribe_status(&self) -> Receiver<TaskStatus> {
         let (tx, rx) = channel();
-        self.status_subscribers.lock().push(tx);
+        lock_unpoisoned(&self.status_subscribers).push(tx);
         rx
     }
 
     pub fn current_status(&self) -> TaskStatus {
-        self.status.lock().clone()
+        lock_unpoisoned(&self.status).clone()
     }
 
     pub fn is_running(&self) -> bool {
@@ -473,7 +480,7 @@ impl TaskQueue {
 
     pub fn subscribe_logs(&self) -> Receiver<LogLine> {
         let (tx, rx) = channel();
-        self.log_subscribers.lock().push(tx);
+        lock_unpoisoned(&self.log_subscribers).push(tx);
         rx
     }
 

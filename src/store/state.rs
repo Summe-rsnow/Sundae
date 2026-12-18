@@ -22,9 +22,15 @@ pub enum Route {
     #[default]
     Discover,
     Installed,
-    Updates,
     Buckets,
     Config,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum InstalledFilterMode {
+    #[default]
+    All,
+    Updatable,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -63,6 +69,9 @@ pub(super) struct BucketFilter(pub(super) Option<String>);
 
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct InstalledQuery(pub(super) String);
+
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct InstalledFilterModeState(pub(super) InstalledFilterMode);
 
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct IndexState(pub(super) SearchIndex);
@@ -168,6 +177,9 @@ pub(super) fn bucket_filter_sig() -> Signal<BucketFilter> {
 }
 pub(super) fn installed_query_sig() -> Signal<InstalledQuery> {
     global::<InstalledQuery>()
+}
+pub(super) fn installed_filter_mode_sig() -> Signal<InstalledFilterModeState> {
+    global::<InstalledFilterModeState>()
 }
 pub(super) fn index_sig() -> Signal<IndexState> {
     global::<IndexState>()
@@ -329,16 +341,12 @@ pub(super) fn set_scoop_config(cfg: ScoopConfig) {
 }
 
 pub(super) fn configured_proxy_for_updater() -> Option<String> {
-    scoop_config_sig()
-        .get_untracked()
-        .0
-        .proxy
-        .filter(|p| {
-            let trimmed = p.trim();
-            !trimmed.is_empty()
-                && !trimmed.eq_ignore_ascii_case("none")
-                && !trimmed.eq_ignore_ascii_case("default")
-        })
+    scoop_config_sig().get_untracked().0.proxy.filter(|p| {
+        let trimmed = p.trim();
+        !trimmed.is_empty()
+            && !trimmed.eq_ignore_ascii_case("none")
+            && !trimmed.eq_ignore_ascii_case("default")
+    })
 }
 
 pub(super) fn persist_prefs() {

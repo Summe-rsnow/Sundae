@@ -1,13 +1,13 @@
 //! Focused-ref search input helper for Sundae (`B02`) using Bento 2.0 semantic roles.
 
-use bento::motion::{effective_duration_for, MotionToken};
+use bento::motion::{MotionToken, effective_duration_for};
 use nsh_base::input;
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
 use super::{
-    border_color, icon_action_with_tip, icons, radius_tier, surface_color, text_color_role,
-    BorderRole, ControlDensity, IconKind, RadiusTier, SurfaceRole, TextRole,
+    BorderRole, ControlDensity, IconKind, RadiusTier, SurfaceRole, TextRole, border_color,
+    icon_action_with_tip, icons, radius_tier, surface_color, text_color_role,
 };
 
 /// Search input with attached `ElementRef` (for `search.focus` / `Ctrl+F`),
@@ -64,16 +64,19 @@ pub fn sundae_search_input(
                 .flex_shrink_0()
                 .items_center()
                 .justify_center()
-                .child(when(move || !value().is_empty(), move || {
-                    let on_clear = std::rc::Rc::clone(&on_clear);
-                    icon_action_with_tip(
-                        IconKind::Subtle,
-                        icons::CLOSE,
-                        "清空搜索",
-                        "清空搜索",
-                        || false,
-                        move || on_clear(),
-                    )
-                })),
+                .child(when(
+                    move || !value().is_empty(),
+                    move || {
+                        let on_clear = std::rc::Rc::clone(&on_clear);
+                        icon_action_with_tip(
+                            IconKind::Subtle,
+                            icons::CLOSE,
+                            "清空搜索",
+                            "清空搜索",
+                            || false,
+                            move || on_clear(),
+                        )
+                    },
+                )),
         )
 }

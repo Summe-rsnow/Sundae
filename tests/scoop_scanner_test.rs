@@ -65,7 +65,9 @@ fn test_search_index_query_and_filtering() {
 
     // find_in_bucket matches exact bucket first
     assert_eq!(
-        index.find_in_bucket("vscode", Some("extras")).map(|p| p.version.as_str()),
+        index
+            .find_in_bucket("vscode", Some("extras"))
+            .map(|p| p.version.as_str()),
         Some("1.87.0")
     );
 

@@ -1,13 +1,16 @@
 use nsh_app_sundae::scoop::process::{
-    build_scoop_command, encode_powershell_script, validate_bucket_url, validate_scoop_name,
-    ScoopOp, TaskQueue, TaskStatus,
+    ScoopOp, TaskQueue, TaskStatus, build_scoop_command, encode_powershell_script,
+    validate_bucket_url, validate_scoop_name,
 };
 use std::path::Path;
 use std::time::Duration;
 
 #[test]
 fn test_scoop_op_args() {
-    assert_eq!(ScoopOp::Install("git".into()).to_args(), vec!["install", "git"]);
+    assert_eq!(
+        ScoopOp::Install("git".into()).to_args(),
+        vec!["install", "git"]
+    );
     assert_eq!(
         ScoopOp::uninstall("git", false).to_args(),
         vec!["uninstall", "git"]
@@ -16,10 +19,19 @@ fn test_scoop_op_args() {
         ScoopOp::uninstall("git", true).to_args(),
         vec!["uninstall", "git", "--purge"]
     );
-    assert_eq!(ScoopOp::Update("curl".into()).to_args(), vec!["update", "curl"]);
+    assert_eq!(
+        ScoopOp::Update("curl".into()).to_args(),
+        vec!["update", "curl"]
+    );
     assert_eq!(ScoopOp::UpdateAll.to_args(), vec!["update", "*"]);
-    assert_eq!(ScoopOp::Hold("neovim".into()).to_args(), vec!["hold", "neovim"]);
-    assert_eq!(ScoopOp::Unhold("neovim".into()).to_args(), vec!["unhold", "neovim"]);
+    assert_eq!(
+        ScoopOp::Hold("neovim".into()).to_args(),
+        vec!["hold", "neovim"]
+    );
+    assert_eq!(
+        ScoopOp::Unhold("neovim".into()).to_args(),
+        vec!["unhold", "neovim"]
+    );
     assert_eq!(
         ScoopOp::BucketAdd {
             name: "extras".into(),
@@ -36,14 +48,20 @@ fn test_scoop_op_args() {
         .to_args(),
         vec!["bucket", "add", "custom", "https://example.com/b"]
     );
-    assert_eq!(ScoopOp::BucketRm("extras".into()).to_args(), vec!["bucket", "rm", "extras"]);
+    assert_eq!(
+        ScoopOp::BucketRm("extras".into()).to_args(),
+        vec!["bucket", "rm", "extras"]
+    );
     assert_eq!(ScoopOp::BucketUpdate.to_args(), vec!["update"]);
 }
 
 #[test]
 fn test_scoop_name_and_bucket_url_validation_rejects_injection() {
     for valid in ["git", "ripgrep", "7zip", "nerd-fonts", "foo_bar.1"] {
-        assert!(validate_scoop_name(valid).is_ok(), "{valid} should be valid");
+        assert!(
+            validate_scoop_name(valid).is_ok(),
+            "{valid} should be valid"
+        );
     }
 
     for invalid in [
@@ -162,14 +180,16 @@ fn test_build_scoop_command_uses_file_or_encoded_command_never_dash_command() {
 
     // Malicious inputs fail before building any Command.
     assert!(build_scoop_command(&ScoopOp::Install("git;calc".into()), Some(ps1)).is_err());
-    assert!(build_scoop_command(
-        &ScoopOp::BucketAdd {
-            name: "bad".into(),
-            url: Some("http://insecure.example/repo".into()),
-        },
-        None,
-    )
-    .is_err());
+    assert!(
+        build_scoop_command(
+            &ScoopOp::BucketAdd {
+                name: "bad".into(),
+                url: Some("http://insecure.example/repo".into()),
+            },
+            None,
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -212,11 +232,7 @@ fn test_task_queue_execution_and_status() {
         "hello_sundae".into(),
     ];
     #[cfg(not(windows))]
-    let custom_args = vec![
-        "sh".into(),
-        "-c".into(),
-        "echo hello_sundae".into(),
-    ];
+    let custom_args = vec!["sh".into(), "-c".into(), "echo hello_sundae".into()];
     queue.enqueue(ScoopOp::Custom(custom_args));
 
     let mut received_hello = false;
@@ -239,7 +255,10 @@ fn test_task_queue_execution_and_status() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    assert!(received_hello, "Should have received hello_sundae in log stream");
+    assert!(
+        received_hello,
+        "Should have received hello_sundae in log stream"
+    );
     assert!(received_success, "Should have received TaskStatus::Success");
     assert_eq!(queue.pending_count(), 0);
 }

@@ -8,15 +8,15 @@
 
 use std::time::{Duration, Instant};
 
-use bento::motion::{effective_duration_for, effective_scale, MotionToken, PRESS_SCALE};
+use bento::motion::{MotionToken, PRESS_SCALE, effective_duration_for, effective_scale};
 use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    action_sm, action_sm_disabled, border_color, color, control_color, focus_ring, icons,
-    mono_font, radius_tier, status_badge, surface_color, text_color_role, BorderRole, ButtonKind,
-    ControlDensity, ControlRole, RadiusTier, SurfaceRole, TextRole, ValueTone,
+    BorderRole, ButtonKind, ControlDensity, ControlRole, RadiusTier, SurfaceRole, TextRole,
+    ValueTone, action_sm, action_sm_disabled, border_color, color, control_color, focus_ring,
+    icons, mono_font, radius_tier, status_badge, surface_color, text_color_role,
 };
 
 /// Collapsible terminal output panel mounted at the bottom of the workspace.

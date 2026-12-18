@@ -10,9 +10,9 @@ use crate::scoop::manifest::PackageManifest;
 use crate::scoop::process::ScoopOp;
 use crate::store;
 use crate::ui::{
-    action, action_sm, border_color, checkbox, confirm_dialog, divider, external_link, meta_row,
-    modal_dialog, mono_font, radius_tier, status_badge, surface_color, text_color_role, BorderRole,
-    ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone,
+    BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone, action, action_sm,
+    border_color, checkbox, confirm_dialog, divider, external_link, meta_row, modal_dialog,
+    mono_font, radius_tier, status_badge, surface_color, text_color_role,
 };
 
 /// Shared Bento About & GitHub Releases update checker dialog.
@@ -63,10 +63,7 @@ pub fn confirm_uninstall_overlay() -> impl IntoElement {
                 move || {
                     let with_purge = purge.get_untracked();
                     store::close_uninstall_confirm();
-                    store::enqueue_op(ScoopOp::uninstall(
-                        target_for_confirm.clone(),
-                        with_purge,
-                    ));
+                    store::enqueue_op(ScoopOp::uninstall(target_for_confirm.clone(), with_purge));
                 },
             )
         },
@@ -150,7 +147,10 @@ fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
                                     .text_color(move || text_color_role(TextRole::Primary)),
                             )
                             .child(status_badge(pkg.bucket.clone(), ValueTone::Info))
-                            .child(status_badge(format!("v{}", pkg.version), ValueTone::Neutral))
+                            .child(status_badge(
+                                format!("v{}", pkg.version),
+                                ValueTone::Neutral,
+                            ))
                             .child(when(
                                 move || store::is_installed_package(&pkg_name_for_check),
                                 || status_badge("已安装", ValueTone::Ok),
@@ -211,116 +211,100 @@ fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
                                     .font_family(mono_font)
                                     .text_color(move || text_color_role(TextRole::Primary)),
                             )
-                            .child(action_sm(ButtonKind::Secondary, "复制命令", move || {
-                                store::copy_to_clipboard(
-                                    install_cmd_copy.clone(),
-                                    format!("已复制命令：{}", install_cmd_copy),
-                                );
-                            })),
+                            .child(action_sm(
+                                ButtonKind::Secondary,
+                                "复制命令",
+                                move || {
+                                    store::copy_to_clipboard(
+                                        install_cmd_copy.clone(),
+                                        format!("已复制命令：{}", install_cmd_copy),
+                                    );
+                                },
+                            )),
                     ),
             )
             .child(
                 // Optional details (bins, depends, notes) inside bounded scroll
-                scroll()
-                    .max_h(px(200.0))
-                    .child(
-                        view()
-                            .gap_3()
-                            .when(!pkg.bins.is_empty(), |v| {
-                                v.child(
-                                    view()
-                                        .gap_1p5()
-                                        .child(
-                                            text("可执行命令 (Shims)")
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(move || {
-                                                    text_color_role(TextRole::Secondary)
-                                                }),
-                                        )
-                                        .child(
+                scroll().max_h(px(200.0)).child(
+                    view()
+                        .gap_3()
+                        .when(!pkg.bins.is_empty(), |v| {
+                            v.child(
+                                view()
+                                    .gap_1p5()
+                                    .child(
+                                        text("可执行命令 (Shims)")
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || {
+                                                text_color_role(TextRole::Secondary)
+                                            }),
+                                    )
+                                    .child(view().flex_row().flex_wrap().gap_1p5().children(
+                                        pkg.bins.iter().map(|bin| {
                                             view()
-                                                .flex_row()
-                                                .flex_wrap()
-                                                .gap_1p5()
-                                                .children(pkg.bins.iter().map(|bin| {
-                                                    view()
-                                                        .px_2()
-                                                        .py(px(2.0))
-                                                        .rounded(move || {
-                                                            radius_tier(RadiusTier::Sm)
-                                                        })
-                                                        .border_1()
-                                                        .border_color(move || {
-                                                            border_color(BorderRole::Subtle)
-                                                        })
-                                                        .bg(move || {
-                                                            surface_color(SurfaceRole::Base)
-                                                        })
-                                                        .child(
-                                                            text(bin.clone())
-                                                                .text_xs()
-                                                                .font_family(mono_font)
-                                                                .text_color(move || {
-                                                                    text_color_role(
-                                                                        TextRole::Primary,
-                                                                    )
-                                                                }),
-                                                        )
-                                                })),
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded(move || radius_tier(RadiusTier::Sm))
+                                                .border_1()
+                                                .border_color(move || {
+                                                    border_color(BorderRole::Subtle)
+                                                })
+                                                .bg(move || surface_color(SurfaceRole::Base))
+                                                .child(
+                                                    text(bin.clone())
+                                                        .text_xs()
+                                                        .font_family(mono_font)
+                                                        .text_color(move || {
+                                                            text_color_role(TextRole::Primary)
+                                                        }),
+                                                )
+                                        }),
+                                    )),
+                            )
+                        })
+                        .when(!pkg.depends.is_empty(), |v| {
+                            v.child(
+                                view()
+                                    .gap_1p5()
+                                    .child(
+                                        text("前置依赖 (Depends)")
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || {
+                                                text_color_role(TextRole::Secondary)
+                                            }),
+                                    )
+                                    .child(
+                                        text(pkg.depends.join(", "))
+                                            .text_xs()
+                                            .text_color(move || text_color_role(TextRole::Primary)),
+                                    ),
+                            )
+                        })
+                        .when(!pkg.notes.is_empty(), |v| {
+                            v.child(
+                                view()
+                                    .p_3()
+                                    .gap_1()
+                                    .rounded(move || radius_tier(RadiusTier::Md))
+                                    .border_1()
+                                    .border_color(move || ValueTone::Warn.color().opacity(0.35))
+                                    .bg(move || ValueTone::Warn.surface_color())
+                                    .child(
+                                        text("安装说明 (Notes)")
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || ValueTone::Warn.foreground_color()),
+                                    )
+                                    .child(
+                                        text(pkg.notes.join("\n")).text_xs().text_color(
+                                            move || text_color_role(TextRole::Secondary),
                                         ),
-                                )
-                            })
-                            .when(!pkg.depends.is_empty(), |v| {
-                                v.child(
-                                    view()
-                                        .gap_1p5()
-                                        .child(
-                                            text("前置依赖 (Depends)")
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(move || {
-                                                    text_color_role(TextRole::Secondary)
-                                                }),
-                                        )
-                                        .child(
-                                            text(pkg.depends.join(", "))
-                                                .text_xs()
-                                                .text_color(move || {
-                                                    text_color_role(TextRole::Primary)
-                                                }),
-                                        ),
-                                )
-                            })
-                            .when(!pkg.notes.is_empty(), |v| {
-                                v.child(
-                                    view()
-                                        .p_3()
-                                        .gap_1()
-                                        .rounded(move || radius_tier(RadiusTier::Md))
-                                        .border_1()
-                                        .border_color(move || {
-                                            ValueTone::Warn.color().opacity(0.35)
-                                        })
-                                        .bg(move || ValueTone::Warn.surface_color())
-                                        .child(
-                                            text("安装说明 (Notes)")
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(move || {
-                                                    ValueTone::Warn.foreground_color()
-                                                }),
-                                        )
-                                        .child(
-                                            text(pkg.notes.join("\n"))
-                                                .text_xs()
-                                                .text_color(move || {
-                                                    text_color_role(TextRole::Secondary)
-                                                }),
-                                        ),
-                                )
-                            }),
-                    ),
+                                    ),
+                            )
+                        }),
+                ),
             )
             .child(
                 view()

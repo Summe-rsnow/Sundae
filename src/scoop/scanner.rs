@@ -1,9 +1,9 @@
 use crate::scoop::env::ScoopEnv;
 use crate::scoop::manifest::PackageManifest;
-use rayon::prelude::*;
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
+use std::thread;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SearchIndex {
@@ -24,7 +24,7 @@ impl SearchIndex {
             }
         }
         let mut buckets: Vec<String> = buckets_set.into_iter().collect();
-        buckets.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+        buckets.sort_by_key(|a| a.to_ascii_lowercase());
 
         packages.sort_by(|a, b| {
             a.name
@@ -62,14 +62,13 @@ impl SearchIndex {
     }
 
     pub fn find_in_bucket(&self, name: &str, bucket: Option<&str>) -> Option<&PackageManifest> {
-        if let Some(b) = bucket.filter(|b| !b.is_empty()) {
-            if let Some(found) = self
+        if let Some(b) = bucket.filter(|b| !b.is_empty())
+            && let Some(found) = self
                 .packages
                 .iter()
                 .find(|p| p.name.eq_ignore_ascii_case(name) && p.bucket.eq_ignore_ascii_case(b))
-            {
-                return Some(found);
-            }
+        {
+            return Some(found);
         }
         self.find(name)
     }
@@ -85,10 +84,11 @@ impl SearchIndex {
             .packages
             .iter()
             .filter(|p| {
-                if let Some(b) = bucket_filter {
-                    if !b.is_empty() && !p.bucket.eq_ignore_ascii_case(b) {
-                        return false;
-                    }
+                if let Some(b) = bucket_filter
+                    && !b.is_empty()
+                    && !p.bucket.eq_ignore_ascii_case(b)
+                {
+                    return false;
                 }
                 true
             })
@@ -167,24 +167,19 @@ impl BucketScanner {
                 if let Ok(manifest_entries) = fs::read_dir(target_dir) {
                     for m_entry in manifest_entries.flatten() {
                         let m_path = m_entry.path();
-                        if m_path.extension().and_then(|ext| ext.to_str()) == Some("json") {
-                            if let Some(stem) = m_path.file_stem().and_then(|s| s.to_str()) {
-                                files_to_scan.push((
-                                    stem.to_string(),
-                                    bucket_name.clone(),
-                                    m_path,
-                                ));
-                            }
+                        if m_path.extension().and_then(|ext| ext.to_str()) == Some("json")
+                            && let Some(stem) = m_path.file_stem().and_then(|s| s.to_str())
+                        {
+                            files_to_scan.push((stem.to_string(), bucket_name.clone(), m_path));
                         }
                     }
                 }
             }
         }
 
-        // Parallel parse JSON manifests off the UI thread via Rayon
-        let packages: Vec<PackageManifest> = files_to_scan
-            .into_par_iter()
-            .filter_map(|(name, bucket, path)| match fs::read_to_string(&path) {
+        // Parallel parse JSON manifests off the UI thread via scoped std threads
+        let parse_item =
+            |(name, bucket, path): (String, String, PathBuf)| match fs::read_to_string(&path) {
                 Ok(content) => match PackageManifest::from_json(&name, &bucket, &content) {
                     Ok(pkg) => Some(pkg),
                     Err(e) => {
@@ -196,8 +191,38 @@ impl BucketScanner {
                     log::debug!("Failed reading manifest {:?}: {}", path, e);
                     None
                 }
+            };
+
+        let packages: Vec<PackageManifest> = if files_to_scan.len() <= 32 {
+            files_to_scan.into_iter().filter_map(parse_item).collect()
+        } else {
+            let workers = thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .clamp(2, 8);
+            let chunk_size = files_to_scan.len().div_ceil(workers);
+            thread::scope(|s| {
+                let mut handles = Vec::new();
+                let mut iter = files_to_scan.into_iter();
+                loop {
+                    let chunk: Vec<(String, String, PathBuf)> =
+                        iter.by_ref().take(chunk_size).collect();
+                    if chunk.is_empty() {
+                        break;
+                    }
+                    handles.push(s.spawn(move || {
+                        chunk.into_iter().filter_map(parse_item).collect::<Vec<_>>()
+                    }));
+                }
+                let mut out = Vec::with_capacity(handles.len() * chunk_size);
+                for handle in handles {
+                    if let Ok(part) = handle.join() {
+                        out.extend(part);
+                    }
+                }
+                out
             })
-            .collect();
+        };
 
         SearchIndex::with_buckets(packages, bucket_names)
     }

@@ -9,11 +9,11 @@ use crate::scoop::process::{LogLine, ScoopOp, TaskStatus};
 use super::actions::refresh_all;
 use super::getters::notices;
 use super::state::{
+    LogSeqState, PendingCountState, RunningTaskLabel, TaskBatchCompleted, TaskBatchTotal,
+    TaskErrorFlash, TaskErrorSeq, TaskRunningState, TaskbarProgress, TerminalOpenState,
     current_queue, ensure_queue, log_seq_sig, logs_sig, pending_count_sig, running_label_sig,
     task_batch_completed_sig, task_batch_total_sig, task_error_flash_sig, task_error_seq_sig,
-    task_running_sig, terminal_open_sig, LogSeqState, PendingCountState, RunningTaskLabel,
-    TaskBatchCompleted, TaskBatchTotal, TaskErrorFlash, TaskErrorSeq, TaskRunningState,
-    TaskbarProgress, TerminalOpenState,
+    task_running_sig, terminal_open_sig,
 };
 
 pub(super) fn flash_task_error() {

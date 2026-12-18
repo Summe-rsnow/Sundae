@@ -10,12 +10,13 @@ use crate::scoop::process::LogLine;
 use crate::scoop::updates::AppUpdate;
 
 use super::state::{
-    about_open_sig, bucket_filter_sig, close_behavior_sig, detail_target_sig, discover_query_sig,
-    env_sig, index_sig, indexing_sig, installed_query_sig, installed_sig, log_seq_sig, logs_sig,
+    InstalledFilterMode, Route, TaskbarProgress, about_open_sig, bucket_filter_sig,
+    close_behavior_sig, detail_target_sig, discover_query_sig, env_sig, index_sig, indexing_sig,
+    installed_filter_mode_sig, installed_query_sig, installed_sig, log_seq_sig, logs_sig,
     missing_scoop_sig, pending_count_sig, pending_search_focus_sig, remove_bucket_target_sig,
     route_sig, running_label_sig, scoop_config_sig, task_batch_completed_sig, task_batch_total_sig,
     task_error_flash_sig, task_running_sig, terminal_open_sig, theme_mode_sig,
-    uninstall_target_sig, update_status_sig, updates_sig, Route, TaskbarProgress,
+    uninstall_target_sig, update_status_sig, updates_sig,
 };
 use super::tasks::compute_taskbar_progress;
 
@@ -43,6 +44,10 @@ pub fn installed_filter() -> String {
 
 pub fn installed_filter_untracked() -> String {
     installed_query_sig().get_untracked().0
+}
+
+pub fn installed_filter_mode() -> InstalledFilterMode {
+    installed_filter_mode_sig().get().0
 }
 
 pub fn pending_search_focus() -> bool {
@@ -101,6 +106,13 @@ pub fn installed_count() -> usize {
     installed_sig().with(|apps| apps.0.len())
 }
 
+/// Installed application paired with its pending update (if any).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledEntry {
+    pub app: InstalledApp,
+    pub update: Option<AppUpdate>,
+}
+
 pub fn filtered_installed_apps() -> Vec<InstalledApp> {
     let filter = installed_query_sig().get().0.trim().to_ascii_lowercase();
     installed_sig().with(|apps| {
@@ -109,6 +121,41 @@ pub fn filtered_installed_apps() -> Vec<InstalledApp> {
             .filter(|a| filter.is_empty() || a.name.to_ascii_lowercase().contains(&filter))
             .cloned()
             .collect()
+    })
+}
+
+pub fn filtered_installed_entries() -> Vec<InstalledEntry> {
+    let filter = installed_query_sig().get().0.trim().to_ascii_lowercase();
+    let mode = installed_filter_mode_sig().get().0;
+    let updates_list = updates_sig().get().0;
+    installed_sig().with(|apps| {
+        let mut entries: Vec<InstalledEntry> = apps
+            .0
+            .iter()
+            .filter(|a| filter.is_empty() || a.name.to_ascii_lowercase().contains(&filter))
+            .filter_map(|app| {
+                let update = updates_list
+                    .iter()
+                    .find(|u| u.name.eq_ignore_ascii_case(&app.name))
+                    .cloned();
+                if mode == InstalledFilterMode::Updatable && update.is_none() {
+                    return None;
+                }
+                Some(InstalledEntry {
+                    app: app.clone(),
+                    update,
+                })
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            b.update.is_some().cmp(&a.update.is_some()).then_with(|| {
+                a.app
+                    .name
+                    .to_ascii_lowercase()
+                    .cmp(&b.app.name.to_ascii_lowercase())
+            })
+        });
+        entries
     })
 }
 

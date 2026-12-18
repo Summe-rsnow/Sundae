@@ -2,16 +2,17 @@
 //! horizontal bucket filter chips, and a zero-jank `list` with zero
 //! per-row local signals.
 
-use bento::motion::{effective_duration_for, MotionToken};
+use bento::motion::{MotionToken, effective_duration_for};
+use bento::shell::horizontal_fading_scroll;
 use nsh_base::button as base_button;
 use nsh_core::prelude::*;
 
 use crate::scoop::process::ScoopOp;
 use crate::store;
 use crate::ui::{
-    action_sm, border_color, empty_state, filter_chip, focus_ring, radius_tier, status_badge,
-    sundae_search_input, surface_color, text_color_role, BorderRole, ButtonKind, RadiusTier,
-    SurfaceRole, TextRole, ValueTone,
+    BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone, action_sm, border_color,
+    empty_state, filter_chip, focus_ring, radius_tier, status_badge, sundae_search_input,
+    surface_color, text_color_role,
 };
 
 pub fn discover_view(search_input_ref: ElementRef) -> impl IntoElement {
@@ -31,11 +32,12 @@ pub fn discover_view(search_input_ref: ElementRef) -> impl IntoElement {
     view()
         .flex_1()
         .h_full()
-        .p_5()
         .gap_3()
         .child(
-            // Header & Search Bar
+            // Header & Search Bar (padded horizontally; list below stays flush to right edge per ISSUE-011)
             view()
+                .px_5()
+                .pt_5()
                 .gap_3()
                 .child(
                     view()
@@ -60,20 +62,18 @@ pub fn discover_view(search_input_ref: ElementRef) -> impl IntoElement {
                                     ValueTone::Neutral,
                                 )),
                         )
-                        .child(
-                            view().w(px(320.0)).child(sundae_search_input(
-                                search_input_ref,
-                                store::search_query,
-                                "搜索软件名称、命令或描述 (如 git, ripgrep)…",
-                                "搜索软件",
-                                |text| store::set_search_query(text),
-                                || store::set_search_query(""),
-                            )),
-                        ),
+                        .child(view().w(px(320.0)).child(sundae_search_input(
+                            search_input_ref,
+                            store::search_query,
+                            "搜索软件名称、命令或描述 (如 git, ripgrep)…",
+                            "搜索软件",
+                            |text| store::set_search_query(text),
+                            || store::set_search_query(""),
+                        ))),
                 )
                 .child(
-                    // Bucket filter chip bar (horizontal scroll + `each`, zero `dynamic`)
-                    scroll().horizontal().scrollbar(false).child(
+                    // Bucket filter chip bar (horizontal fading scroll + `each`, zero `dynamic`)
+                    horizontal_fading_scroll(20.0).child(
                         view()
                             .test_id("bucket-filters")
                             .flex_row()
@@ -122,148 +122,175 @@ pub fn discover_view(search_input_ref: ElementRef) -> impl IntoElement {
             when(
                 move || !(store::is_indexing() && results.with(Vec::is_empty)),
                 move || {
-                    list(move || results.with(Vec::len), move |at| {
-                        let pkg = computed(move || {
-                            results.with(|items| items.get(at.index()).cloned())
-                        });
-                        let is_installed = computed(move || {
-                            pkg.with(|p| {
-                                p.as_ref()
-                                    .is_some_and(|m| store::is_installed_package(&m.name))
-                            })
-                        });
+                    list(
+                        move || results.with(Vec::len),
+                        move |at| {
+                            let pkg = computed(move || {
+                                results.with(|items| items.get(at.index()).cloned())
+                            });
+                            let is_installed = computed(move || {
+                                pkg.with(|p| {
+                                    p.as_ref()
+                                        .is_some_and(|m| store::is_installed_package(&m.name))
+                                })
+                            });
 
-                        view()
-                            .w_full()
-                            .px_4()
-                            .py_3()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .rounded(move || radius_tier(RadiusTier::Lg))
-                            .border_1()
-                            .border_color(move || border_color(BorderRole::Subtle))
-                            .bg(move || surface_color(SurfaceRole::Raised))
-                            .hover(|s| s.bg(move || surface_color(SurfaceRole::Inset)))
-                            .transition_colors()
-                            .duration(move || effective_duration_for(MotionToken::Hover))
-                            .child(
-                                // Clickable package summary opening Package Detail Dialog
-                                base_button()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .items_start()
-                                    .gap_1()
-                                    .rounded(move || radius_tier(RadiusTier::Sm))
-                                    .focus_visible(focus_ring)
-                                    .accessibility_label(move || {
-                                        Some(SharedString::from(pkg.with(|p| {
-                                            p.as_ref()
-                                                .map(|m| format!("查看 {} 详情", m.name))
-                                                .unwrap_or_default()
-                                        })))
-                                    })
-                                    .on_press(move || {
-                                        if let Some(m) = pkg.get_untracked() {
-                                            store::open_package_detail(m);
-                                        }
-                                    })
+                            view().w_full().px_5().child(
+                                view()
+                                    .w_full()
+                                    .px_4()
+                                    .py_3()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .rounded(move || radius_tier(RadiusTier::Lg))
+                                    .border_1()
+                                    .border_color(move || border_color(BorderRole::Subtle))
+                                    .bg(move || surface_color(SurfaceRole::Raised))
+                                    .hover(|s| s.bg(move || surface_color(SurfaceRole::Inset)))
+                                    .transition_colors()
+                                    .duration(move || effective_duration_for(MotionToken::Hover))
                                     .child(
-                                        view()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_2()
+                                        // Clickable package summary opening Package Detail Dialog
+                                        base_button()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .items_start()
+                                            .gap_1()
+                                            .rounded(move || radius_tier(RadiusTier::Sm))
+                                            .focus_visible(focus_ring)
+                                            .accessibility_label(move || {
+                                                Some(SharedString::from(pkg.with(|p| {
+                                                    p.as_ref()
+                                                        .map(|m| format!("查看 {} 详情", m.name))
+                                                        .unwrap_or_default()
+                                                })))
+                                            })
+                                            .on_press(move || {
+                                                if let Some(m) = pkg.get_untracked() {
+                                                    store::open_package_detail(m);
+                                                }
+                                            })
                                             .child(
-                                                text(move || {
-                                                    pkg.with(|p| {
-                                                        p.as_ref()
-                                                            .map(|m| m.name.clone())
-                                                            .unwrap_or_default()
-                                                    })
-                                                })
-                                                .text_sm()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(move || {
-                                                    text_color_role(TextRole::Primary)
-                                                }),
+                                                view()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(
+                                                        text(move || {
+                                                            pkg.with(|p| {
+                                                                p.as_ref()
+                                                                    .map(|m| m.name.clone())
+                                                                    .unwrap_or_default()
+                                                            })
+                                                        })
+                                                        .text_sm()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(move || {
+                                                            text_color_role(TextRole::Primary)
+                                                        }),
+                                                    )
+                                                    .child(status_badge(
+                                                        move || {
+                                                            pkg.with(|p| {
+                                                                p.as_ref()
+                                                                    .map(|m| m.bucket.clone())
+                                                                    .unwrap_or_default()
+                                                            })
+                                                        },
+                                                        ValueTone::Info,
+                                                    ))
+                                                    .child(
+                                                        text(move || {
+                                                            pkg.with(|p| {
+                                                                p.as_ref()
+                                                                    .map(|m| {
+                                                                        format!("v{}", m.version)
+                                                                    })
+                                                                    .unwrap_or_default()
+                                                            })
+                                                        })
+                                                        .text_xs()
+                                                        .tabular_nums()
+                                                        .text_color(move || {
+                                                            text_color_role(TextRole::Secondary)
+                                                        }),
+                                                    ),
                                             )
-                                            .child(status_badge(
-                                                move || {
-                                                    pkg.with(|p| {
-                                                        p.as_ref()
-                                                            .map(|m| m.bucket.clone())
-                                                            .unwrap_or_default()
-                                                    })
-                                                },
-                                                ValueTone::Info,
-                                            ))
                                             .child(
                                                 text(move || {
                                                     pkg.with(|p| {
                                                         p.as_ref()
-                                                            .map(|m| format!("v{}", m.version))
+                                                            .map(|m| {
+                                                                m.display_description().to_owned()
+                                                            })
                                                             .unwrap_or_default()
                                                     })
                                                 })
+                                                .w_full()
+                                                .number_of_lines(1)
                                                 .text_xs()
-                                                .tabular_nums()
                                                 .text_color(move || {
                                                     text_color_role(TextRole::Secondary)
                                                 }),
                                             ),
                                     )
                                     .child(
-                                        text(move || {
-                                            pkg.with(|p| {
-                                                p.as_ref()
-                                                    .map(|m| m.display_description().to_owned())
-                                                    .unwrap_or_default()
-                                            })
-                                        })
-                                        .w_full()
-                                        .number_of_lines(1)
-                                        .text_xs()
-                                        .text_color(move || text_color_role(TextRole::Secondary)),
+                                        view()
+                                            .flex_shrink_0()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(when(
+                                                move || is_installed.get(),
+                                                || status_badge("已安装", ValueTone::Ok),
+                                            ))
+                                            .child(action_sm(
+                                                ButtonKind::Ghost,
+                                                "详情",
+                                                move || {
+                                                    if let Some(m) = pkg.get_untracked() {
+                                                        store::open_package_detail(m);
+                                                    }
+                                                },
+                                            ))
+                                            .child(when(
+                                                move || is_installed.get(),
+                                                move || {
+                                                    action_sm(
+                                                        ButtonKind::Secondary,
+                                                        "重装",
+                                                        move || {
+                                                            if let Some(m) = pkg.get_untracked() {
+                                                                store::enqueue_op(
+                                                                    ScoopOp::Install(m.name),
+                                                                );
+                                                            }
+                                                        },
+                                                    )
+                                                },
+                                            ))
+                                            .child(when(
+                                                move || !is_installed.get(),
+                                                move || {
+                                                    action_sm(
+                                                        ButtonKind::Primary,
+                                                        "安装",
+                                                        move || {
+                                                            if let Some(m) = pkg.get_untracked() {
+                                                                store::enqueue_op(
+                                                                    ScoopOp::Install(m.name),
+                                                                );
+                                                            }
+                                                        },
+                                                    )
+                                                },
+                                            )),
                                     ),
                             )
-                            .child(
-                                view()
-                                    .flex_shrink_0()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(when(
-                                        move || is_installed.get(),
-                                        || status_badge("已安装", ValueTone::Ok),
-                                    ))
-                                    .child(action_sm(ButtonKind::Ghost, "详情", move || {
-                                        if let Some(m) = pkg.get_untracked() {
-                                            store::open_package_detail(m);
-                                        }
-                                    }))
-                                    .child(when(
-                                        move || is_installed.get(),
-                                        move || {
-                                            action_sm(ButtonKind::Secondary, "重装", move || {
-                                                if let Some(m) = pkg.get_untracked() {
-                                                    store::enqueue_op(ScoopOp::Install(m.name));
-                                                }
-                                            })
-                                        },
-                                    ))
-                                    .child(when(
-                                        move || !is_installed.get(),
-                                        move || {
-                                            action_sm(ButtonKind::Primary, "安装", move || {
-                                                if let Some(m) = pkg.get_untracked() {
-                                                    store::enqueue_op(ScoopOp::Install(m.name));
-                                                }
-                                            })
-                                        },
-                                    )),
-                            )
-                    })
+                        },
+                    )
                     .keys(move || {
                         results.with(|items| {
                             items
@@ -279,6 +306,7 @@ pub fn discover_view(search_input_ref: ElementRef) -> impl IntoElement {
                         "尝试修改搜索关键词，或切换到「全部源」查看所有可用应用",
                     ))
                     .test_id("discover-list")
+                    .w_full()
                     .flex_1()
                 },
             ),

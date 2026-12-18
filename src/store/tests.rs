@@ -1,15 +1,15 @@
 use std::io;
 
 use bento::keymap::{
-    actions as keymap_actions, validate_desktop_shortcut, KeymapRebindError, PersistedKeymap,
-    ShortcutValidationError,
+    KeymapRebindError, PersistedKeymap, ShortcutValidationError, actions as keymap_actions,
+    validate_desktop_shortcut,
 };
 use nsh_core::platform::Os;
 
 use crate::scoop::process::ScoopOp;
 
 use super::actions::resolve_hold_flag_outcome;
-use super::keymap::{build_sundae_keymap_registry, ACTION_TOGGLE_TERMINAL};
+use super::keymap::{ACTION_TOGGLE_TERMINAL, build_sundae_keymap_registry};
 use super::state::TaskbarProgress;
 use super::tasks::compute_taskbar_progress;
 
@@ -56,7 +56,10 @@ fn resolve_hold_flag_outcome_handles_success_and_error_paths() {
     let io_err = resolve_hold_flag_outcome(
         "neovim",
         true,
-        Ok(Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"))),
+        Ok(Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "denied",
+        ))),
     )
     .expect_err("io error must surface");
     assert!(io_err.contains("denied"));
@@ -91,7 +94,10 @@ fn sundae_keymap_registry_defaults_reject_f11_detect_conflicts_and_roundtrip_jso
         reg.effective_shortcut(keymap_actions::WINDOW_FULLSCREEN),
         Some("alt+enter")
     );
-    assert_eq!(reg.effective_shortcut(ACTION_TOGGLE_TERMINAL), Some("mod+j"));
+    assert_eq!(
+        reg.effective_shortcut(ACTION_TOGGLE_TERMINAL),
+        Some("mod+j")
+    );
 
     // F11 is OS-reserved and must be rejected without panicking.
     assert!(matches!(
@@ -116,7 +122,10 @@ fn sundae_keymap_registry_defaults_reject_f11_detect_conflicts_and_roundtrip_jso
         .unwrap();
     assert_eq!(displaced, vec![ACTION_TOGGLE_TERMINAL.to_owned()]);
     assert_eq!(reg.effective_shortcut(ACTION_TOGGLE_TERMINAL), None);
-    assert_eq!(reg.effective_shortcut(keymap_actions::SEARCH_FOCUS), Some("ctrl+j"));
+    assert_eq!(
+        reg.effective_shortcut(keymap_actions::SEARCH_FOCUS),
+        Some("ctrl+j")
+    );
 
     let json = reg.to_persisted().to_json_string().unwrap();
     let parsed = PersistedKeymap::from_json_str(&json).unwrap();

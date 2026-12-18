@@ -85,12 +85,11 @@ impl ScoopConfig {
     }
 
     pub fn load_from(path: &Path) -> Self {
-        if path.exists() {
-            if let Ok(content) = fs::read_to_string(path) {
-                if let Ok(cfg) = Self::from_json(&content) {
-                    return cfg;
-                }
-            }
+        if path.exists()
+            && let Ok(content) = fs::read_to_string(path)
+            && let Ok(cfg) = Self::from_json(&content)
+        {
+            return cfg;
         }
         Self::default()
     }
@@ -106,9 +105,7 @@ impl ScoopConfig {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let json = self
-            .to_json_pretty()
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        let json = self.to_json_pretty().map_err(std::io::Error::other)?;
         fs::write(path, json)
     }
 
@@ -163,12 +160,11 @@ impl SundaePrefs {
     }
 
     pub fn load_from(path: &Path) -> Self {
-        if path.exists() {
-            if let Ok(content) = fs::read_to_string(path) {
-                if let Ok(prefs) = Self::from_json(&content) {
-                    return prefs;
-                }
-            }
+        if path.exists()
+            && let Ok(content) = fs::read_to_string(path)
+            && let Ok(prefs) = Self::from_json(&content)
+        {
+            return prefs;
         }
         Self::default()
     }
@@ -184,9 +180,7 @@ impl SundaePrefs {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let json = self
-            .to_json_pretty()
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        let json = self.to_json_pretty().map_err(std::io::Error::other)?;
         fs::write(path, json)
     }
 

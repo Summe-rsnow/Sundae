@@ -1,8 +1,8 @@
 use crate::scoop::env::ScoopEnv;
-use rayon::prelude::*;
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::thread;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppInstallStatus {
@@ -65,10 +65,41 @@ impl InstalledManager {
             })
             .collect();
 
-        let mut installed: Vec<InstalledApp> = app_paths
-            .into_par_iter()
-            .map(|(app_name, app_path)| Self::inspect_app(app_name, app_path))
-            .collect();
+        let mut installed: Vec<InstalledApp> = if app_paths.len() <= 8 {
+            app_paths
+                .into_iter()
+                .map(|(app_name, app_path)| Self::inspect_app(app_name, app_path))
+                .collect()
+        } else {
+            let workers = thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .clamp(2, 8);
+            let chunk_size = app_paths.len().div_ceil(workers);
+            thread::scope(|s| {
+                let mut handles = Vec::new();
+                let mut iter = app_paths.into_iter();
+                loop {
+                    let chunk: Vec<(String, PathBuf)> = iter.by_ref().take(chunk_size).collect();
+                    if chunk.is_empty() {
+                        break;
+                    }
+                    handles.push(s.spawn(move || {
+                        chunk
+                            .into_iter()
+                            .map(|(app_name, app_path)| Self::inspect_app(app_name, app_path))
+                            .collect::<Vec<_>>()
+                    }));
+                }
+                let mut out = Vec::new();
+                for handle in handles {
+                    if let Ok(part) = handle.join() {
+                        out.extend(part);
+                    }
+                }
+                out
+            })
+        };
 
         installed.sort_by(|a, b| {
             a.name
@@ -153,20 +184,19 @@ impl InstalledManager {
         for dir in &target_dirs {
             for name in &["scoop-install.json", "install.json"] {
                 let p = dir.join(name);
-                if p.exists() {
-                    if let Ok(content) = fs::read_to_string(&p) {
-                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                            if val.get("hold").and_then(|h| h.as_bool()) == Some(true) {
-                                is_held = true;
-                            }
-                            if bucket.is_none() {
-                                bucket = val
-                                    .get("bucket")
-                                    .and_then(|b| b.as_str())
-                                    .filter(|s| !s.is_empty())
-                                    .map(str::to_owned);
-                            }
-                        }
+                if p.exists()
+                    && let Ok(content) = fs::read_to_string(&p)
+                    && let Ok(val) = serde_json::from_str::<serde_json::Value>(&content)
+                {
+                    if val.get("hold").and_then(|h| h.as_bool()) == Some(true) {
+                        is_held = true;
+                    }
+                    if bucket.is_none() {
+                        bucket = val
+                            .get("bucket")
+                            .and_then(|b| b.as_str())
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned);
                     }
                 }
             }
