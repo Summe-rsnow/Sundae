@@ -18,7 +18,7 @@ use bento::shell::{
     toggle_window_fullscreen,
 };
 use nsh_base::{button as base_button, theme};
-use nsh_core::element::desktop::{MenuItem, current_window, quit, set_tray, tray};
+use nsh_core::element::desktop::{MenuItem, Tray, WindowRef, current_window, quit, set_tray, tray};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
@@ -130,41 +130,8 @@ pub fn screen() -> impl IntoElement {
     let win_progress_cleanup = win.clone();
     cleanup(move || clear_window_progress(&win_progress_cleanup));
 
-    // System tray reflecting live CloseBehavior & AutoStart state
-    let win_tray = win.clone();
-    effect(move || {
-        let behavior = store::close_behavior();
-        let show_win = win_tray.clone();
-        let show_win_click = win_tray.clone();
-        let updates_win = win_tray.clone();
-        let about_win = win_tray.clone();
-
-        set_tray(
-            tray()
-                .icon(icons::tray_icon_src())
-                .tooltip(format!("Sundae v{} — Scoop 包管理器", crate::APP_VERSION))
-                .on_click(move |_| restore_and_focus_window(&show_win_click))
-                .menu([
-                    MenuItem::new("显示主窗口")
-                        .on_select(move || restore_and_focus_window(&show_win)),
-                    MenuItem::new("检查软件更新").on_select(move || {
-                        restore_and_focus_window(&updates_win);
-                        store::set_installed_filter_mode(InstalledFilterMode::Updatable);
-                        store::set_route(Route::Installed);
-                        store::refresh_all();
-                    }),
-                    MenuItem::new("关于与检查更新…").on_select(move || {
-                        restore_and_focus_window(&about_win);
-                        store::set_about_open(true);
-                    }),
-                    MenuItem::separator(),
-                    autostart_tray_item(),
-                    close_behavior_submenu(behavior, store::set_close_behavior),
-                    MenuItem::separator(),
-                    MenuItem::new("退出 Sundae").on_select(quit),
-                ]),
-        );
-    });
+    // System tray refreshed on demand via `on_menu_open` (zero reactive rebuilds).
+    set_tray(build_sundae_tray(win.clone()));
     cleanup(|| set_tray(None));
 
     view()
@@ -198,6 +165,41 @@ pub fn screen() -> impl IntoElement {
                 )
             },
         ))
+}
+
+fn build_sundae_tray(win_tray: WindowRef) -> Tray {
+    let behavior = store::close_behavior_untracked();
+    let show_win = win_tray.clone();
+    let show_win_click = win_tray.clone();
+    let updates_win = win_tray.clone();
+    let about_win = win_tray.clone();
+    let open_win = win_tray;
+
+    tray()
+        .icon(icons::tray_icon_src())
+        .tooltip(format!("Sundae v{} — Scoop 包管理器", crate::APP_VERSION))
+        .on_click(move |_| restore_and_focus_window(&show_win_click))
+        .on_menu_open(move || {
+            set_tray(build_sundae_tray(open_win.clone()));
+        })
+        .menu([
+            MenuItem::new("显示主窗口").on_select(move || restore_and_focus_window(&show_win)),
+            MenuItem::new("检查软件更新").on_select(move || {
+                restore_and_focus_window(&updates_win);
+                store::set_installed_filter_mode(InstalledFilterMode::Updatable);
+                store::set_route(Route::Installed);
+                store::refresh_all();
+            }),
+            MenuItem::new("关于与检查更新…").on_select(move || {
+                restore_and_focus_window(&about_win);
+                store::set_about_open(true);
+            }),
+            MenuItem::separator(),
+            autostart_tray_item(),
+            close_behavior_submenu(behavior, store::set_close_behavior),
+            MenuItem::separator(),
+            MenuItem::new("退出 Sundae").on_select(quit),
+        ])
 }
 
 fn title_bar() -> impl IntoElement {

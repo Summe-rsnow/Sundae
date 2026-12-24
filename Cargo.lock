@@ -146,8 +146,8 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bento"
-version = "2.1.4"
-source = "git+https://github.com/Summe-rsnow/Bento.git?tag=v2.1.4#46b855fb1cfbda1add4a9be425cc8015576d8326"
+version = "2.2.0"
+source = "git+https://github.com/Summe-rsnow/Bento.git?tag=v2.2.0#aa6a608a9ac28e8536b53f88817c605d5d62eb4a"
 dependencies = [
  "base64",
  "jni 0.21.1",
@@ -1520,7 +1520,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-app-sundae"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "base64",
  "bento",
@@ -1538,9 +1538,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-base"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5e582977347326a1ef67b09d8311a6fe4473e10c4163370d74d6add97eb5867"
+checksum = "18e38a6f4836e9b9fce877570f4fa155694b3a4881c60e9cf5f4fc4ca929cde3"
 dependencies = [
  "chrono",
  "html5ever",
@@ -1558,9 +1558,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-core"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2a258a017920ed63a90526a589d1e6623241469dc7a0820b21a0141696b1252"
+checksum = "b98c4d93718f23d64b8c4a3908b897fb934ea8ed2e8dc61f51c6f325888b0e0a"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -1599,9 +1599,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-engine"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61828048a67014c0ff854e3ec5ea7d4abffba072f3269fab69490428047a93e5"
+checksum = "50b6c77c3a652b644850ad3fb2565e4ef26c53bd9e6ad09b88c35aa53c513d47"
 dependencies = [
  "crossbeam-channel",
  "env_filter",
@@ -1619,9 +1619,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-macros"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ce2ae5d1cade993724f7a48b0e2c81dc9eae1a2942f172513948ce19a7d2e81"
+checksum = "99bdc0b86122c4fdbed6ccf294fe56adbd49051c89b998c1e1c34ce6ad6dacef"
 dependencies = [
  "imagesize",
  "proc-macro2",
@@ -1633,10 +1633,11 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-windows"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa9c034ca5fdfe3f6316ee28d6ccb55c71decd9761be2630b4ca78aba1452420"
+checksum = "1aee8da78da814e4e4c302709c1fa8004aff486861c35dc3ef38de46c1298855"
 dependencies = [
+ "cc",
  "crossbeam-channel",
  "image",
  "log",
@@ -1646,6 +1647,8 @@ dependencies = [
  "rustc-hash 2.1.5",
  "serde_json",
  "skrifa",
+ "unicode-bidi",
+ "unicode-properties",
  "url",
  "windows",
  "windows-core",
@@ -1654,9 +1657,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-testing"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e93c640a505f83cb7af6afeee7329da714c4e863763924937fe7eecba587e811"
+checksum = "384dc7bf27292aa2688b28701a0c270db7f4ad39f0f34ccc497f140ca9f61355"
 dependencies = [
  "crossbeam-channel",
  "log",
@@ -2562,9 +2565,9 @@ dependencies = [
 
 [[package]]
 name = "taffy"
-version = "0.16.1"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
+checksum = "53d148f24fdaab91dc43a46c92c0f7e5723ed36d5a6b1f3c7bda93203420a574"
 dependencies = [
  "serde",
  "slotmap",

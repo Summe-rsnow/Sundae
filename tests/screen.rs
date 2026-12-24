@@ -692,6 +692,17 @@ fn LogStreamTestApp() -> impl IntoElement {
                                     ("stream-tail-02: done", false),
                                 ]);
                             }),
+                    )
+                    .child(
+                        view()
+                            .test_id("append-15-burst-logs")
+                            .size(px(12.0))
+                            .on_press(|| {
+                                let lines: Vec<(String, bool)> = (0..15)
+                                    .map(|j| (format!("stream-burst-{j:02}: bulk output"), false))
+                                    .collect();
+                                store::append_logs_for_test(lines);
+                            }),
                     ),
             )
     })
@@ -773,6 +784,17 @@ fn terminal_drawer_preserves_scroll_position_and_shows_jump_to_bottom() -> Resul
     app.press("id:append-2-tail-logs")?;
     app.wait_for("67 行")?;
     app.wait_for("text:stream-tail-02: done")?;
+
+    // Wait past the 80ms jump_to_bottom suppression window, then append a large 15-line burst
+    // (> 24px content growth) to prove native `follow_end` + `on_scroll` stay pinned to bottom.
+    std::thread::sleep(Duration::from_millis(120));
+    app.press("id:append-15-burst-logs")?;
+    app.wait_for("82 行")?;
+    app.wait_for("text:stream-burst-14: bulk output")?;
+    assert!(
+        !app.screen().shows("跳至底部"),
+        "large log burst while auto-following must not detach follow_end"
+    );
 
     Ok(())
 }

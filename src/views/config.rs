@@ -146,6 +146,7 @@ pub fn config_view() -> impl IntoElement {
                                             proxy_input.set(t.to_owned());
                                         },
                                     )
+                                    .auto_correct(false)
                                     .label("Scoop 代理地址"),
                                 )
                                 .child(
@@ -196,6 +197,7 @@ pub fn config_view() -> impl IntoElement {
                                             token_input.set(t.to_owned());
                                         },
                                     )
+                                    .auto_correct(false)
                                     .masked(true)
                                     .label("GitHub Token"),
                                 ),
@@ -243,6 +245,7 @@ pub fn config_view() -> impl IntoElement {
                                                 aria2_split.set(t.to_owned());
                                             },
                                         )
+                                        .auto_correct(false)
                                         .label("Aria2 分块并发数"),
                                     ),
                                 ),
@@ -276,6 +279,7 @@ pub fn config_view() -> impl IntoElement {
                                             repo_input.set(t.to_owned());
                                         },
                                     )
+                                    .auto_correct(false)
                                     .label("Scoop 仓库地址"),
                                 )
                                 .child(
@@ -331,6 +335,7 @@ pub fn config_view() -> impl IntoElement {
                                                         branch_input.set(t.to_owned());
                                                     },
                                                 )
+                                                .auto_correct(false)
                                                 .label("Scoop 分支"),
                                             ),
                                         )

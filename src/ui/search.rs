@@ -25,6 +25,7 @@ pub fn sundae_search_input(
         .element_ref(&input_ref)
         .value(value)
         .on_change(on_change)
+        .auto_correct(false)
         .placeholder(placeholder)
         .app_class("placeholder:text-muted-foreground")
         .label(accessibility_label)

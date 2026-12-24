@@ -19,6 +19,9 @@ use crate::ui::{
     icons, mono_font, radius_tier, status_badge, surface_color, text_color_role,
 };
 
+/// Unified bottom-pinning tolerance shared by native `List::follow_end` and `on_scroll`.
+const FOLLOW_END_THRESHOLD_PX: f32 = 24.0;
+
 /// Collapsible terminal output panel mounted at the bottom of the workspace.
 pub fn terminal_drawer() -> impl IntoElement {
     let list_ref = element_ref();
@@ -26,6 +29,8 @@ pub fn terminal_drawer() -> impl IntoElement {
     let unseen_count = signal(0_usize);
     let prev_log_seq = stored(untracked(store::log_seq));
     let suppress_scroll_until = stored(Option::<Instant>::None);
+    let last_scroll_y = stored(0.0_f32);
+    let last_max_scroll = stored(0.0_f32);
 
     // Follow tail only when `auto_follow` is true; preserve user scroll position otherwise (§06).
     effect(move || {
@@ -35,6 +40,8 @@ pub fn terminal_drawer() -> impl IntoElement {
         if count == 0 {
             auto_follow.set(true);
             unseen_count.set(0);
+            last_scroll_y.replace(0.0);
+            last_max_scroll.replace(0.0);
             return;
         }
         let added = seq.saturating_sub(prev) as usize;
@@ -42,8 +49,6 @@ pub fn terminal_drawer() -> impl IntoElement {
             return;
         }
         if auto_follow.get_untracked() {
-            suppress_scroll_until.replace(Some(Instant::now() + Duration::from_millis(80)));
-            list_ref.scroll_to_end(false);
             unseen_count.set(0);
         } else {
             unseen_count.update(|n| *n = n.saturating_add(added));
@@ -172,6 +177,9 @@ pub fn terminal_drawer() -> impl IntoElement {
                     .estimated_item_size(px(20.0))
                     .content_padding(px(8.0))
                     .initial_scroll_at_end()
+                    .follow_end(move || {
+                        auto_follow.get().then_some(px(FOLLOW_END_THRESHOLD_PX))
+                    })
                     .empty(
                         view()
                             .flex_1()
@@ -188,14 +196,19 @@ pub fn terminal_drawer() -> impl IntoElement {
                         suppress_scroll_until.replace(None);
                     })
                     .on_scroll(move |e: &ScrollEvent| {
+                        let y = e.offset.y.0;
+                        let max_scroll = (e.content_size.height.0 - e.size.height.0).max(0.0);
+                        let prev_y = last_scroll_y.replace(y);
+                        let prev_max = last_max_scroll.replace(max_scroll);
+
                         if suppress_scroll_until
                             .get()
                             .is_some_and(|until| Instant::now() < until)
                         {
                             return;
                         }
-                        let max_scroll = (e.content_size.height.0 - e.size.height.0).max(0.0);
-                        let at_bottom = max_scroll <= 4.0 || e.offset.y.0 >= max_scroll - 20.0;
+                        let at_bottom =
+                            max_scroll <= 4.0 || y >= max_scroll - FOLLOW_END_THRESHOLD_PX;
                         if at_bottom {
                             if !auto_follow.get_untracked() {
                                 auto_follow.set(true);
@@ -204,7 +217,15 @@ pub fn terminal_drawer() -> impl IntoElement {
                                 unseen_count.set(0);
                             }
                         } else if auto_follow.get_untracked() {
-                            auto_follow.set(false);
+                            // Only detach auto-follow when the user actually moved upward (or
+                            // scrolled without content growth); ignore transient frames where
+                            // appended log lines grew `max_scroll` right before `follow_end`
+                            // settles at the new bottom.
+                            let content_grew_without_scroll_up =
+                                max_scroll > prev_max + 0.5 && y >= prev_y - 0.5;
+                            if !content_grew_without_scroll_up {
+                                auto_follow.set(false);
+                            }
                         }
                     })
                     .test_id("terminal-log-list")

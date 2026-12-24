@@ -258,6 +258,7 @@ pub fn buckets_view() -> impl IntoElement {
                                                 "源名称 (如 dorado)",
                                                 move |t| new_bucket_name.set(t.to_owned()),
                                             )
+                                            .auto_correct(false)
                                             .label("自定义仓库源名称")
                                             .focus_visible(focus_ring),
                                         ),
@@ -269,6 +270,7 @@ pub fn buckets_view() -> impl IntoElement {
                                                 "Git 仓库地址 (可选，https://...)",
                                                 move |t| new_bucket_url.set(t.to_owned()),
                                             )
+                                            .auto_correct(false)
                                             .label("自定义仓库 Git 地址")
                                             .focus_visible(focus_ring),
                                         ),
