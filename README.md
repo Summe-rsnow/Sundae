@@ -6,7 +6,7 @@
 
 **专为 Windows Scoop 打造的轻快原生桌面软件包管理器**
 
-基于 **Rust + [NSH](https://github.com/longbridge/nsh) `0.11.0` + [Bento](https://github.com/Summe-rsnow/Bento) `v2.2.0`** 构建，纯原生渲染，无 JavaScript 运行时开销。
+基于 **Rust + [NSH](https://github.com/longbridge/nsh) `0.11.0` + [Bento](https://github.com/Summe-rsnow/Bento) `v2.2.2`** 构建，纯原生渲染，无 JavaScript 运行时开销。
 
 <p>
   <a href="https://github.com/Summe-rsnow/Sundae/releases"><img src="https://img.shields.io/github/v/release/Summe-rsnow/Sundae?style=flat-square&label=Release&color=f43f5e" alt="Latest Release" /></a>
