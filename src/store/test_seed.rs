@@ -14,12 +14,13 @@ use crate::scoop::updates::UpdatesManager;
 use super::state::{
     ActiveRoute, CloseBehaviorState, IndexState, IndexingState, InstalledFilterMode,
     InstalledFilterModeState, InstalledQuery, InstalledState, LogListState, LogSeqState,
-    MissingScoopState, PendingCountState, PendingSearchFocus, Route, RouteHistory,
-    RunningTaskLabel, ScoopConfigState, TaskBatchCompleted, TaskBatchTotal, TaskErrorFlash,
-    TaskRunningState, TerminalOpenState, UpdatesState, close_behavior_sig, index_sig, indexing_sig,
-    installed_filter_mode_sig, installed_query_sig, installed_sig, log_seq_sig, logs_sig,
-    missing_scoop_sig, pending_count_sig, pending_search_focus_sig, route_history_sig, route_sig,
-    running_label_sig, scoop_config_sig, task_batch_completed_sig, task_batch_total_sig,
+    LogTrimSeqState, MissingScoopState, PendingCountState, PendingSearchFocus, Route, RouteHistory,
+    RunningTaskLabel, ScoopConfigErrorState, ScoopConfigState, TaskBatchCompleted, TaskBatchTotal,
+    TaskErrorFlash, TaskRunningState, TerminalOpenState, UpdatesState, close_behavior_sig,
+    index_sig, indexing_sig, installed_filter_mode_sig, installed_query_sig, installed_sig,
+    log_seq_sig, log_trim_seq_sig, logs_sig, missing_scoop_sig, pending_count_sig,
+    pending_search_focus_sig, route_history_sig, route_sig, running_label_sig,
+    scoop_config_error_sig, scoop_config_sig, task_batch_completed_sig, task_batch_total_sig,
     task_error_flash_sig, task_running_sig, terminal_open_sig, updates_sig,
 };
 
@@ -48,10 +49,12 @@ pub fn seed_for_test(index: SearchIndex, installed: Vec<InstalledApp>, config: S
         terminal_open_sig().set(TerminalOpenState(false));
         logs_sig().set(LogListState(Vec::new()));
         log_seq_sig().set(LogSeqState(0));
+        log_trim_seq_sig().set(LogTrimSeqState(0));
         index_sig().set(IndexState(index));
         installed_sig().set(InstalledState(installed));
         updates_sig().set(UpdatesState(updates));
         scoop_config_sig().set(ScoopConfigState(config));
+        scoop_config_error_sig().set(ScoopConfigErrorState(None));
     });
 }
 
@@ -78,10 +81,19 @@ pub fn append_logs_for_test<S: Into<String>>(lines: impl IntoIterator<Item = (S,
     if new_logs.is_empty() {
         return;
     }
-    let added = new_logs.len() as u64;
+    let mut added = 0_u64;
+    let mut trimmed = false;
     batch(|| {
-        logs_sig().update(|state| state.0.extend(new_logs));
+        logs_sig().update(|state| {
+            let (n, did_trim) = super::tasks::append_logs_buffer(&mut state.0, new_logs);
+            added = n;
+            trimmed = did_trim;
+        });
         let next_seq = log_seq_sig().get_untracked().0.saturating_add(added);
         log_seq_sig().set(LogSeqState(next_seq));
+        if trimmed {
+            let next_trim = log_trim_seq_sig().get_untracked().0.saturating_add(1);
+            log_trim_seq_sig().set(LogTrimSeqState(next_trim));
+        }
     });
 }

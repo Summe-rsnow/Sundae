@@ -1,4 +1,4 @@
-//! Store actions: non-blocking startup, Rayon Scoop scanning, hold updates,
+//! Store actions: non-blocking startup, multi-threaded Scoop scanning, hold commands,
 //! configuration persistence, clipboard writes, UI state setters, and update checks.
 
 use bento::shell::{CloseBehavior, ThemeMode};
@@ -17,13 +17,14 @@ use super::getters::notices;
 use super::state::{
     AboutOpenState, ActiveRoute, BucketFilter, CloseBehaviorState, DetailTargetState,
     DiscoverQuery, InstalledFilterMode, InstalledFilterModeState, InstalledQuery, LogListState,
-    LogSeqState, PendingSearchFocus, RemoveBucketTargetState, Route, TerminalOpenState,
-    ThemeModeState, UninstallTargetState, about_open_sig, apply_loaded_state, begin_scan_pending,
-    bucket_filter_sig, close_behavior_sig, commit_scan, configured_proxy_for_updater,
-    detail_target_sig, discover_query_sig, finish_scan_with_error, installed_filter_mode_sig,
-    installed_query_sig, is_scan_seq_current, log_seq_sig, logs_sig, pending_search_focus_sig,
-    persist_prefs, remove_bucket_target_sig, route_history_sig, route_sig, set_env_missing,
-    set_scoop_config, terminal_open_sig, theme_mode_sig, uninstall_target_sig, update_status_sig,
+    LogSeqState, LogTrimSeqState, PendingSearchFocus, RemoveBucketTargetState, Route,
+    ScoopConfigErrorState, TerminalOpenState, ThemeModeState, UninstallTargetState, about_open_sig,
+    apply_loaded_state, begin_scan_pending, bucket_filter_sig, close_behavior_sig, commit_scan,
+    configured_proxy_for_updater, detail_target_sig, discover_query_sig, finish_scan_with_error,
+    installed_filter_mode_sig, installed_query_sig, is_scan_seq_current, log_seq_sig,
+    log_trim_seq_sig, logs_sig, pending_search_focus_sig, persist_prefs, remove_bucket_target_sig,
+    route_history_sig, route_sig, scoop_config_error_sig, set_env_missing, set_scoop_config,
+    terminal_open_sig, theme_mode_sig, uninstall_target_sig, update_status_sig,
 };
 use super::tasks::enqueue_op;
 
@@ -87,17 +88,31 @@ pub fn load() {
         let loaded = blocking(|| {
             let env = ScoopEnv::detect();
             let is_missing = !env.is_installed();
-            let cfg = ScoopConfig::load();
+            let cfg_res = ScoopConfig::load();
             let prefs = SundaePrefs::load();
-            (env, is_missing, cfg, prefs)
+            (env, is_missing, cfg_res, prefs)
         })
         .await;
 
         match loaded {
-            Ok((env, is_missing, cfg, prefs)) => {
+            Ok((env, is_missing, cfg_res, prefs)) => {
+                let (cfg, cfg_error) = match cfg_res {
+                    Ok(cfg) => (cfg, None),
+                    Err(err) => (ScoopConfig::default(), Some(err)),
+                };
                 let theme_mode = ThemeMode::from_key(&prefs.theme_mode);
                 let close_behavior = CloseBehavior::from_key(&prefs.close_behavior);
-                apply_loaded_state(env.clone(), is_missing, cfg, theme_mode, close_behavior);
+                if let Some(ref err) = cfg_error {
+                    notices().notify_bad(format!("Scoop 配置读取失败，已禁用覆盖保存：{err}"));
+                }
+                apply_loaded_state(
+                    env.clone(),
+                    is_missing,
+                    cfg,
+                    cfg_error,
+                    theme_mode,
+                    close_behavior,
+                );
                 theme_mode.apply();
                 if !is_missing && is_scan_seq_current(scan_seq) {
                     spawn_scan_for_env(Some(env), scan_seq);
@@ -114,49 +129,61 @@ pub fn load() {
 pub fn refresh_all() {
     let next_seq = begin_scan_pending();
     spawn_scan_for_env(None, next_seq);
-}
-
-pub(super) fn resolve_hold_flag_outcome(
-    app_name: &str,
-    next_hold: bool,
-    task_result: Result<std::io::Result<bool>, String>,
-) -> Result<ScoopOp, String> {
-    match task_result {
-        Ok(Ok(_)) => Ok(if next_hold {
-            ScoopOp::Hold(app_name.to_owned())
-        } else {
-            ScoopOp::Unhold(app_name.to_owned())
-        }),
-        Ok(Err(err)) => Err(format!("更新本地锁定状态失败：{err}")),
-        Err(err) => Err(format!("更新本地锁定状态任务异常：{err}")),
+    if scoop_config_error_sig().get_untracked().0.is_some() {
+        reload_scoop_config_inner(false);
     }
 }
 
-/// Updates local hold flag off the UI thread, surfacing errors before enqueuing `scoop hold/unhold`.
-pub fn toggle_hold(app: &InstalledApp) {
-    let next_hold = !app.is_held();
-    let app_path = app.path.clone();
-    let app_name = app.name.clone();
+/// Re-reads `~/.config/scoop/config.json` off the UI thread so users can recover
+/// after fixing a malformed configuration file without restarting Sundae.
+pub fn reload_scoop_config() {
+    reload_scoop_config_inner(true);
+}
 
+fn reload_scoop_config_inner(notify_user: bool) {
     spawn(async move {
-        let result = blocking(move || InstalledManager::set_hold_flag(&app_path, next_hold))
-            .await
-            .map_err(|e| e.to_string());
-
-        match resolve_hold_flag_outcome(&app_name, next_hold, result) {
-            Ok(op) => {
-                enqueue_op(op);
-                refresh_all();
+        let loaded = blocking(ScoopConfig::load).await;
+        match loaded {
+            Ok(Ok(cfg)) => {
+                set_scoop_config(cfg);
+                if notify_user {
+                    notices().notify_ok("Scoop 配置已重新加载");
+                }
+            }
+            Ok(Err(err)) => {
+                scoop_config_error_sig().set(ScoopConfigErrorState(Some(err.clone())));
+                if notify_user {
+                    notices().notify_bad(format!("Scoop 配置读取仍失败：{err}"));
+                }
             }
             Err(err) => {
-                notices().notify_bad(err);
+                if notify_user {
+                    notices().notify_bad(format!("重新加载配置任务异常：{err}"));
+                }
             }
         }
     });
 }
 
+/// Enqueues `scoop hold` / `scoop unhold`; refresh runs automatically once the CLI exits 0.
+pub fn toggle_hold(app: &InstalledApp) {
+    let op = if app.is_held() {
+        ScoopOp::Unhold(app.name.clone())
+    } else {
+        ScoopOp::Hold(app.name.clone())
+    };
+    enqueue_op(op);
+}
+
 /// Persists Scoop configuration off the UI thread and updates store state on success.
+/// Refuses to overwrite `~/.config/scoop/config.json` when initial loading hit a parse/read error.
 pub fn save_scoop_config(cfg: ScoopConfig) {
+    if let Some(err) = scoop_config_error_sig().get_untracked().0 {
+        notices().notify_bad(format!(
+            "当前 Scoop 配置文件无法解析，已拒绝覆盖保存以防丢失原有字段：{err}"
+        ));
+        return;
+    }
     spawn(async move {
         let cfg_to_save = cfg.clone();
         let saved = blocking(move || cfg_to_save.save()).await;
@@ -289,6 +316,7 @@ pub fn clear_logs() {
     batch(|| {
         logs_sig().set(LogListState(Vec::new()));
         log_seq_sig().set(LogSeqState(0));
+        log_trim_seq_sig().set(LogTrimSeqState(0));
     });
 }
 

@@ -1,5 +1,7 @@
 //! Pure tracked read selectors for views, shell, and dialogs.
 
+use std::collections::{HashMap, HashSet};
+
 use bento::shell::{CloseBehavior, NoticeCenter, ThemeMode};
 use bento::updater::UpdateStatus;
 
@@ -12,11 +14,12 @@ use crate::scoop::updates::AppUpdate;
 use super::state::{
     InstalledFilterMode, Route, TaskbarProgress, about_open_sig, bucket_filter_sig,
     close_behavior_sig, detail_target_sig, discover_query_sig, env_sig, index_sig, indexing_sig,
-    installed_filter_mode_sig, installed_query_sig, installed_sig, log_seq_sig, logs_sig,
-    missing_scoop_sig, pending_count_sig, pending_search_focus_sig, remove_bucket_target_sig,
-    route_sig, running_label_sig, scoop_config_sig, task_batch_completed_sig, task_batch_total_sig,
-    task_error_flash_sig, task_running_sig, terminal_open_sig, theme_mode_sig,
-    uninstall_target_sig, update_status_sig, updates_sig,
+    installed_filter_mode_sig, installed_query_sig, installed_sig, log_seq_sig, log_trim_seq_sig,
+    logs_sig, missing_scoop_sig, pending_count_sig, pending_search_focus_sig,
+    remove_bucket_target_sig, route_sig, running_label_sig, scoop_config_error_sig,
+    scoop_config_sig, task_batch_completed_sig, task_batch_total_sig, task_error_flash_sig,
+    task_running_sig, terminal_open_sig, theme_mode_sig, uninstall_target_sig, update_status_sig,
+    updates_sig,
 };
 use super::tasks::compute_taskbar_progress;
 
@@ -128,16 +131,20 @@ pub fn filtered_installed_entries() -> Vec<InstalledEntry> {
     let filter = installed_query_sig().get().0.trim().to_ascii_lowercase();
     let mode = installed_filter_mode_sig().get().0;
     let updates_list = updates_sig().get().0;
+    let update_map: HashMap<String, AppUpdate> = updates_list
+        .into_iter()
+        .map(|u| (u.name.to_ascii_lowercase(), u))
+        .collect();
     installed_sig().with(|apps| {
         let mut entries: Vec<InstalledEntry> = apps
             .0
             .iter()
-            .filter(|a| filter.is_empty() || a.name.to_ascii_lowercase().contains(&filter))
             .filter_map(|app| {
-                let update = updates_list
-                    .iter()
-                    .find(|u| u.name.eq_ignore_ascii_case(&app.name))
-                    .cloned();
+                let lower = app.name.to_ascii_lowercase();
+                if !filter.is_empty() && !lower.contains(&filter) {
+                    return None;
+                }
+                let update = update_map.get(&lower).cloned();
                 if mode == InstalledFilterMode::Updatable && update.is_none() {
                     return None;
                 }
@@ -157,6 +164,10 @@ pub fn filtered_installed_entries() -> Vec<InstalledEntry> {
         });
         entries
     })
+}
+
+pub fn installed_name_set() -> HashSet<String> {
+    installed_sig().with(|apps| apps.0.iter().map(|a| a.name.to_ascii_lowercase()).collect())
 }
 
 pub fn is_installed_package(name: &str) -> bool {
@@ -212,6 +223,10 @@ pub fn log_seq() -> u64 {
     log_seq_sig().get().0
 }
 
+pub fn log_trim_seq() -> u64 {
+    log_trim_seq_sig().get().0
+}
+
 pub fn log_ids() -> Vec<u64> {
     logs_sig().with(|l| l.0.iter().map(|line| line.id).collect())
 }
@@ -224,6 +239,10 @@ pub fn log_at(index: usize) -> Option<LogLine> {
 
 pub fn scoop_config() -> ScoopConfig {
     scoop_config_sig().get().0
+}
+
+pub fn scoop_config_error() -> Option<String> {
+    scoop_config_error_sig().get().0
 }
 
 pub fn theme_mode() -> ThemeMode {

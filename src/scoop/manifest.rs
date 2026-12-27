@@ -132,12 +132,16 @@ impl PackageManifest {
         })
     }
 
-    pub fn install_command(&self) -> String {
+    pub fn install_target(&self) -> String {
         if self.bucket.is_empty() {
-            format!("scoop install {}", self.name)
+            self.name.clone()
         } else {
-            format!("scoop install {}/{}", self.bucket, self.name)
+            format!("{}/{}", self.bucket, self.name)
         }
+    }
+
+    pub fn install_command(&self) -> String {
+        format!("scoop install {}", self.install_target())
     }
 
     pub fn display_description(&self) -> &str {

@@ -1,17 +1,14 @@
-use std::io;
-
 use bento::keymap::{
     KeymapRebindError, PersistedKeymap, ShortcutValidationError, actions as keymap_actions,
     validate_desktop_shortcut,
 };
 use nsh_core::platform::Os;
 
-use crate::scoop::process::ScoopOp;
+use crate::scoop::process::LogLine;
 
-use super::actions::resolve_hold_flag_outcome;
 use super::keymap::{ACTION_TOGGLE_TERMINAL, build_sundae_keymap_registry};
 use super::state::TaskbarProgress;
-use super::tasks::compute_taskbar_progress;
+use super::tasks::{LOG_TRIM_TARGET, MAX_LOG_LINES, append_logs_buffer, compute_taskbar_progress};
 
 #[test]
 fn taskbar_progress_covers_idle_indeterminate_normal_and_error_states() {
@@ -43,30 +40,37 @@ fn taskbar_progress_covers_idle_indeterminate_normal_and_error_states() {
 }
 
 #[test]
-fn resolve_hold_flag_outcome_handles_success_and_error_paths() {
-    assert_eq!(
-        resolve_hold_flag_outcome("neovim", true, Ok(Ok(true))),
-        Ok(ScoopOp::Hold("neovim".to_owned()))
-    );
-    assert_eq!(
-        resolve_hold_flag_outcome("neovim", false, Ok(Ok(false))),
-        Ok(ScoopOp::Unhold("neovim".to_owned()))
-    );
+fn append_logs_buffer_trims_above_cap_and_reports_trim_flag() {
+    let mut buf = Vec::new();
+    let initial: Vec<LogLine> = (1..=MAX_LOG_LINES as u64)
+        .map(|id| LogLine {
+            id,
+            text: format!("line-{id}"),
+            is_err: false,
+        })
+        .collect();
+    let (added, trimmed) = append_logs_buffer(&mut buf, initial);
+    assert_eq!(added, MAX_LOG_LINES as u64);
+    assert!(!trimmed);
+    assert_eq!(buf.len(), MAX_LOG_LINES);
 
-    let io_err = resolve_hold_flag_outcome(
-        "neovim",
-        true,
-        Ok(Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "denied",
-        ))),
-    )
-    .expect_err("io error must surface");
-    assert!(io_err.contains("denied"));
-
-    let join_err = resolve_hold_flag_outcome("neovim", false, Err("worker panicked".to_owned()))
-        .expect_err("blocking task error must surface");
-    assert!(join_err.contains("worker panicked"));
+    // Appending one more line crosses MAX_LOG_LINES and trims down to LOG_TRIM_TARGET.
+    let (added2, trimmed2) = append_logs_buffer(
+        &mut buf,
+        vec![LogLine {
+            id: MAX_LOG_LINES as u64 + 1,
+            text: "overflow".to_owned(),
+            is_err: false,
+        }],
+    );
+    assert_eq!(added2, 1);
+    assert!(trimmed2);
+    assert_eq!(buf.len(), LOG_TRIM_TARGET);
+    assert_eq!(buf.last().unwrap().text, "overflow");
+    assert_eq!(
+        buf.first().unwrap().id,
+        (MAX_LOG_LINES - LOG_TRIM_TARGET + 2) as u64
+    );
 }
 
 #[test]

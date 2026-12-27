@@ -122,7 +122,13 @@ pub(super) struct LogListState(pub(super) Vec<LogLine>);
 pub(super) struct LogSeqState(pub(super) u64);
 
 #[derive(Default, Clone, PartialEq)]
+pub(super) struct LogTrimSeqState(pub(super) u64);
+
+#[derive(Default, Clone, PartialEq)]
 pub(super) struct ScoopConfigState(pub(super) ScoopConfig);
+
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ScoopConfigErrorState(pub(super) Option<String>);
 
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct ThemeModeState(pub(super) ThemeMode);
@@ -229,8 +235,14 @@ pub(super) fn logs_sig() -> Signal<LogListState> {
 pub(super) fn log_seq_sig() -> Signal<LogSeqState> {
     global::<LogSeqState>()
 }
+pub(super) fn log_trim_seq_sig() -> Signal<LogTrimSeqState> {
+    global::<LogTrimSeqState>()
+}
 pub(super) fn scoop_config_sig() -> Signal<ScoopConfigState> {
     global::<ScoopConfigState>()
+}
+pub(super) fn scoop_config_error_sig() -> Signal<ScoopConfigErrorState> {
+    global::<ScoopConfigErrorState>()
 }
 pub(super) fn theme_mode_sig() -> Signal<ThemeModeState> {
     global::<ThemeModeState>()
@@ -277,12 +289,14 @@ pub(super) fn apply_loaded_state(
     env: ScoopEnv,
     is_missing: bool,
     cfg: ScoopConfig,
+    cfg_error: Option<String>,
     theme_mode: ThemeMode,
     close_behavior: CloseBehavior,
 ) {
     batch(|| {
         env_sig().set(EnvState(env));
         scoop_config_sig().set(ScoopConfigState(cfg));
+        scoop_config_error_sig().set(ScoopConfigErrorState(cfg_error));
         theme_mode_sig().set(ThemeModeState(theme_mode));
         close_behavior_sig().set(CloseBehaviorState(close_behavior));
         missing_scoop_sig().set(MissingScoopState(is_missing));
@@ -337,7 +351,18 @@ pub(super) fn finish_scan_with_error(err: impl std::fmt::Display) {
 }
 
 pub(super) fn set_scoop_config(cfg: ScoopConfig) {
-    scoop_config_sig().set(ScoopConfigState(cfg));
+    batch(|| {
+        scoop_config_sig().set(ScoopConfigState(cfg));
+        scoop_config_error_sig().set(ScoopConfigErrorState(None));
+    });
+}
+
+pub(super) fn take_queue() -> Option<Arc<TaskQueue>> {
+    let existing = current_queue();
+    if existing.is_some() {
+        queue_sig().set(QueueHandle(None));
+    }
+    existing
 }
 
 pub(super) fn configured_proxy_for_updater() -> Option<String> {

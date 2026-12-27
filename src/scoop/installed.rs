@@ -277,7 +277,7 @@ impl InstalledManager {
                             format!("序列化 {} 失败: {e}", p.display()),
                         )
                     })?;
-                    fs::write(&p, serialized)?;
+                    crate::scoop::config::write_atomic(&p, &serialized)?;
                     updated = true;
                 }
             }

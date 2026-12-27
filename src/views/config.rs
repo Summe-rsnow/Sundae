@@ -7,10 +7,10 @@ use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone, action, action_sm,
-    border_color, card, close_behavior_radio_group, icons, page_scroll_body, radius_tier,
-    section_title_with_icon, setting_row, shortcut_recorder_button, status_badge, surface_color,
-    text_color_role, text_field, toggle_switch,
+    BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, ValueTone, action_disabled,
+    action_sm, border_color, card, close_behavior_radio_group, icons, page_scroll_body,
+    radius_tier, section_title_with_icon, setting_row, shortcut_recorder_button, status_badge,
+    surface_color, text_color_role, text_field, toggle_switch,
 };
 
 pub fn config_view() -> impl IntoElement {
@@ -24,6 +24,7 @@ pub fn config_view() -> impl IntoElement {
     let branch_input = signal(initial.scoop_branch);
     let aria2_enabled = signal(initial.aria2_enabled);
     let aria2_split = signal(initial.aria2_split.to_string());
+    let aria2_split_error = signal(Option::<String>::None);
     let sqlite_cache = signal(initial.use_sqlite_cache);
     let ignore_running = signal(initial.ignore_running_processes);
 
@@ -43,6 +44,26 @@ pub fn config_view() -> impl IntoElement {
     });
 
     let save = move || {
+        if let Some(err) = store::scoop_config_error() {
+            store::notices().notify_bad(format!(
+                "当前 Scoop 配置文件无法解析，已禁用覆盖保存：{err}"
+            ));
+            return;
+        }
+
+        let raw_split = aria2_split.get_untracked();
+        let trimmed_split = raw_split.trim();
+        let parsed_split = match trimmed_split.parse::<u32>() {
+            Ok(n) if (1..=32).contains(&n) => n,
+            _ => {
+                let msg = "请输入 1 到 32 之间的整数".to_owned();
+                aria2_split_error.set(Some(msg.clone()));
+                store::notices().notify_bad(format!("Aria2 分块并发数无效：{msg}"));
+                return;
+            }
+        };
+        aria2_split_error.set(None);
+
         let mut cfg = store::scoop_config();
 
         let proxy_val = proxy_input.get_untracked().trim().to_owned();
@@ -69,12 +90,7 @@ pub fn config_view() -> impl IntoElement {
         }
 
         cfg.aria2_enabled = aria2_enabled.get_untracked();
-        cfg.aria2_split = aria2_split
-            .get_untracked()
-            .trim()
-            .parse::<u32>()
-            .unwrap_or(5)
-            .clamp(1, 32);
+        cfg.aria2_split = parsed_split;
         cfg.use_sqlite_cache = sqlite_cache.get_untracked();
         cfg.ignore_running_processes = ignore_running.get_untracked();
 
@@ -112,7 +128,12 @@ pub fn config_view() -> impl IntoElement {
                             ValueTone::Neutral,
                         )),
                 )
-                .child(action(ButtonKind::Primary, "保存配置", save)),
+                .child(action_disabled(
+                    ButtonKind::Primary,
+                    "保存配置",
+                    move || store::scoop_config_error().is_some(),
+                    save,
+                )),
         )
         .child(page_scroll_body(
             20.0,
@@ -120,6 +141,39 @@ pub fn config_view() -> impl IntoElement {
             view()
                 .w_full()
                 .gap_4()
+                .child(when(
+                    move || store::scoop_config_error().is_some(),
+                    move || {
+                        view()
+                            .p_3()
+                            .gap_2()
+                            .flex_row()
+                            .items_center()
+                            .rounded(move || radius_tier(RadiusTier::Md))
+                            .border_1()
+                            .border_color(move || ValueTone::Bad.color().opacity(0.45))
+                            .bg(move || ValueTone::Bad.surface_color())
+                            .child(icons::svg_icon(icons::ALERT_CIRCLE, 14.0, move || {
+                                ValueTone::Bad.foreground_color()
+                            }))
+                            .child(
+                                text(move || {
+                                    format!(
+                                        "配置文件读取失败，已禁用覆盖保存以防丢失原有设置（如 gh_token / proxy）：{}",
+                                        store::scoop_config_error().unwrap_or_default()
+                                    )
+                                })
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_xs()
+                                .text_color(move || ValueTone::Bad.foreground_color()),
+                            )
+                            .child(action_sm(ButtonKind::Secondary, "重新加载", move || {
+                                dirty.set(false);
+                                store::reload_scoop_config();
+                            }))
+                    },
+                ))
                 .child(
                     // Section 1: Network & Proxy
                     card()
@@ -242,13 +296,22 @@ pub fn config_view() -> impl IntoElement {
                                             "分块并发数 (默认 5)",
                                             move |t| {
                                                 dirty.set(true);
+                                                aria2_split_error.set(None);
                                                 aria2_split.set(t.to_owned());
                                             },
                                         )
                                         .auto_correct(false)
                                         .label("Aria2 分块并发数"),
                                     ),
-                                ),
+                                )
+                                .child(when(
+                                    move || aria2_split_error.get().is_some(),
+                                    move || {
+                                        text(move || aria2_split_error.get().unwrap_or_default())
+                                            .text_xs()
+                                            .text_color(move || ValueTone::Bad.foreground_color())
+                                    },
+                                )),
                         ),
                 )
                 .child(

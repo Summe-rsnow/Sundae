@@ -18,6 +18,7 @@ use crate::ui::{
 pub fn discover_view(search_input_ref: ElementRef) -> impl IntoElement {
     let results = computed(store::filtered_discover_packages);
     let buckets_memo = computed(store::buckets);
+    let installed_names = computed(store::installed_name_set);
 
     // Honor pending `search.focus` (`Ctrl+F`) routed from another tab.
     effect(move || {
@@ -130,8 +131,10 @@ pub fn discover_view(search_input_ref: ElementRef) -> impl IntoElement {
                             });
                             let is_installed = computed(move || {
                                 pkg.with(|p| {
-                                    p.as_ref()
-                                        .is_some_and(|m| store::is_installed_package(&m.name))
+                                    p.as_ref().is_some_and(|m| {
+                                        installed_names
+                                            .with(|set| set.contains(&m.name.to_ascii_lowercase()))
+                                    })
                                 })
                             });
 
@@ -264,7 +267,9 @@ pub fn discover_view(search_input_ref: ElementRef) -> impl IntoElement {
                                                         move || {
                                                             if let Some(m) = pkg.get_untracked() {
                                                                 store::enqueue_op(
-                                                                    ScoopOp::Install(m.name),
+                                                                    ScoopOp::Install(
+                                                                        m.install_target(),
+                                                                    ),
                                                                 );
                                                             }
                                                         },
@@ -280,7 +285,9 @@ pub fn discover_view(search_input_ref: ElementRef) -> impl IntoElement {
                                                         move || {
                                                             if let Some(m) = pkg.get_untracked() {
                                                                 store::enqueue_op(
-                                                                    ScoopOp::Install(m.name),
+                                                                    ScoopOp::Install(
+                                                                        m.install_target(),
+                                                                    ),
                                                                 );
                                                             }
                                                         },

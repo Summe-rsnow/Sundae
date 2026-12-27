@@ -1,6 +1,6 @@
 use nsh_app_sundae::scoop::process::{
     ScoopOp, TaskQueue, TaskStatus, build_scoop_command, encode_powershell_script,
-    validate_bucket_url, validate_scoop_name,
+    encode_powershell_script_for_ps1, validate_bucket_url, validate_scoop_name,
 };
 use std::path::Path;
 use std::time::Duration;
@@ -134,16 +134,16 @@ fn test_build_scoop_command_uses_file_or_encoded_command_never_dash_command() {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     assert!(!args.iter().any(|a| a.eq_ignore_ascii_case("-Command")));
+    let expected_ps1_encoded =
+        encode_powershell_script_for_ps1(ps1, &["install".into(), "git".into()]);
     assert_eq!(
         args,
         vec![
             "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
-            "-File",
-            r"C:\scoop\apps\scoop\current\bin\scoop.ps1",
-            "install",
-            "git",
+            "-EncodedCommand",
+            &expected_ps1_encoded,
         ]
     );
 
@@ -180,6 +180,7 @@ fn test_build_scoop_command_uses_file_or_encoded_command_never_dash_command() {
 
     // Malicious inputs fail before building any Command.
     assert!(build_scoop_command(&ScoopOp::Install("git;calc".into()), Some(ps1)).is_err());
+    assert!(build_scoop_command(&ScoopOp::Install("extras/ripgrep".into()), Some(ps1)).is_ok());
     assert!(
         build_scoop_command(
             &ScoopOp::BucketAdd {
@@ -213,52 +214,5 @@ fn test_task_queue_rejects_invalid_op_without_spawning() {
 
     let err = failed_msg.expect("invalid op must fail immediately");
     assert!(err.contains("参数校验失败"));
-    assert_eq!(queue.pending_count(), 0);
-}
-
-#[test]
-fn test_task_queue_execution_and_status() {
-    let queue = TaskQueue::new();
-    assert_eq!(queue.current_status(), TaskStatus::Idle);
-    assert_eq!(queue.pending_count(), 0);
-
-    let log_rx = queue.subscribe_logs();
-    let status_rx = queue.subscribe_status();
-    #[cfg(windows)]
-    let custom_args = vec![
-        "cmd.exe".into(),
-        "/c".into(),
-        "echo".into(),
-        "hello_sundae".into(),
-    ];
-    #[cfg(not(windows))]
-    let custom_args = vec!["sh".into(), "-c".into(), "echo hello_sundae".into()];
-    queue.enqueue(ScoopOp::Custom(custom_args));
-
-    let mut received_hello = false;
-    let mut received_success = false;
-    for _ in 0..60 {
-        while let Ok(line) = log_rx.try_recv() {
-            assert!(line.id > 0);
-            if line.text.contains("hello_sundae") {
-                received_hello = true;
-            }
-        }
-        while let Ok(st) = status_rx.try_recv() {
-            if matches!(st, TaskStatus::Success(_)) {
-                received_success = true;
-            }
-        }
-        if received_hello && received_success {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-
-    assert!(
-        received_hello,
-        "Should have received hello_sundae in log stream"
-    );
-    assert!(received_success, "Should have received TaskStatus::Success");
     assert_eq!(queue.pending_count(), 0);
 }

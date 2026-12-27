@@ -9,11 +9,12 @@ use crate::scoop::process::{LogLine, ScoopOp, TaskStatus};
 use super::actions::refresh_all;
 use super::getters::notices;
 use super::state::{
-    LogSeqState, PendingCountState, RunningTaskLabel, TaskBatchCompleted, TaskBatchTotal,
-    TaskErrorFlash, TaskErrorSeq, TaskRunningState, TaskbarProgress, TerminalOpenState,
-    current_queue, ensure_queue, log_seq_sig, logs_sig, pending_count_sig, running_label_sig,
-    task_batch_completed_sig, task_batch_total_sig, task_error_flash_sig, task_error_seq_sig,
-    task_running_sig, terminal_open_sig,
+    LogSeqState, LogTrimSeqState, PendingCountState, RunningTaskLabel, TaskBatchCompleted,
+    TaskBatchTotal, TaskErrorFlash, TaskErrorSeq, TaskRunningState, TaskbarProgress,
+    TerminalOpenState, current_queue, ensure_queue, log_seq_sig, log_trim_seq_sig, logs_sig,
+    pending_count_sig, running_label_sig, take_queue, task_batch_completed_sig,
+    task_batch_total_sig, task_error_flash_sig, task_error_seq_sig, task_running_sig,
+    terminal_open_sig,
 };
 
 pub(super) fn flash_task_error() {
@@ -87,26 +88,55 @@ fn note_task_idle() {
     });
 }
 
+pub(super) const MAX_LOG_LINES: usize = 2500;
+pub(super) const LOG_TRIM_TARGET: usize = 2000;
+
+pub(super) fn append_logs_buffer(
+    state: &mut Vec<LogLine>,
+    mut new_logs: Vec<LogLine>,
+) -> (u64, bool) {
+    if new_logs.is_empty() {
+        return (0, false);
+    }
+    let added = new_logs.len() as u64;
+    let mut trimmed = false;
+    if new_logs.len() > MAX_LOG_LINES {
+        let keep_from = new_logs.len() - LOG_TRIM_TARGET;
+        new_logs.drain(0..keep_from);
+        state.clear();
+        state.extend(new_logs);
+        trimmed = true;
+    } else {
+        if state.len() + new_logs.len() > MAX_LOG_LINES {
+            let drop_count = (state.len() + new_logs.len()).saturating_sub(LOG_TRIM_TARGET);
+            let drain_to = drop_count.min(state.len());
+            state.drain(0..drain_to);
+            trimmed = drain_to > 0;
+        }
+        state.extend(new_logs);
+    }
+    (added, trimmed)
+}
+
 fn append_logs(new_logs: Vec<LogLine>) {
     if new_logs.is_empty() {
         return;
     }
-    let added = new_logs.len() as u64;
+    let mut added = 0_u64;
+    let mut trimmed = false;
     batch(|| {
         logs_sig().update(|state| {
-            if state.0.len() + new_logs.len() > 2500 {
-                let drop_count = (state.0.len() + new_logs.len()).saturating_sub(2000);
-                let drain_to = drop_count.min(state.0.len());
-                state.0.drain(0..drain_to);
-            }
-            state.0.extend(new_logs);
+            let (n, did_trim) = append_logs_buffer(&mut state.0, new_logs);
+            added = n;
+            trimmed = did_trim;
         });
         let next_seq = log_seq_sig().get_untracked().0.saturating_add(added);
         log_seq_sig().set(LogSeqState(next_seq));
+        if trimmed {
+            let next_trim = log_trim_seq_sig().get_untracked().0.saturating_add(1);
+            log_trim_seq_sig().set(LogTrimSeqState(next_trim));
+        }
     });
-    if !terminal_open_sig().get_untracked().0 {
-        terminal_open_sig().set(TerminalOpenState(true));
-    }
 }
 
 pub(super) fn compute_taskbar_progress(
@@ -184,10 +214,22 @@ pub fn enqueue_op(op: ScoopOp) {
     note_op_enqueued(queue.pending_count());
 }
 
-/// Requests cancellation of the currently running Scoop CLI child process.
+/// Requests cancellation of the currently running Scoop CLI child process off the UI thread.
 pub fn cancel_current_task() {
     if let Some(queue) = current_queue() {
-        queue.cancel_current();
+        queue.mark_cancel_requested();
         notices().notify_warn("已请求终止当前任务");
+        let _ = std::thread::Builder::new()
+            .name("sundae-task-cancel".to_owned())
+            .spawn(move || {
+                queue.cancel_current();
+            });
+    }
+}
+
+/// Terminates any running Scoop child process during application quit.
+pub fn shutdown_task_queue() {
+    if let Some(queue) = take_queue() {
+        queue.shutdown();
     }
 }

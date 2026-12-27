@@ -1,7 +1,42 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Atomically writes `content` to `path` via a sibling temporary file and rename.
+pub(crate) fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    if let Some(dir) = parent {
+        fs::create_dir_all(dir)?;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config.json");
+    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(".{file_name}.{}.{}.tmp", std::process::id(), seq);
+    let tmp_path = match parent {
+        Some(dir) => dir.join(tmp_name),
+        None => PathBuf::from(tmp_name),
+    };
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = File::create(&tmp_path)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp_path, path)
+    })();
+
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    write_res
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScoopConfig {
@@ -78,20 +113,20 @@ impl ScoopConfig {
         Some(home.join(".config").join("scoop").join("config.json"))
     }
 
-    pub fn load() -> Self {
-        Self::config_path()
-            .map(|p| Self::load_from(&p))
-            .unwrap_or_default()
+    pub fn load() -> Result<Self, String> {
+        let Some(path) = Self::config_path() else {
+            return Ok(Self::default());
+        };
+        Self::load_from(&path)
     }
 
-    pub fn load_from(path: &Path) -> Self {
-        if path.exists()
-            && let Ok(content) = fs::read_to_string(path)
-            && let Ok(cfg) = Self::from_json(&content)
-        {
-            return cfg;
+    pub fn load_from(path: &Path) -> Result<Self, String> {
+        if !path.exists() {
+            return Ok(Self::default());
         }
-        Self::default()
+        let content =
+            fs::read_to_string(path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
+        Self::from_json(&content).map_err(|e| format!("解析 {} 失败：{e}", path.display()))
     }
 
     pub fn save(&self) -> Result<(), std::io::Error> {
@@ -102,15 +137,13 @@ impl ScoopConfig {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<(), std::io::Error> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let json = self.to_json_pretty().map_err(std::io::Error::other)?;
-        fs::write(path, json)
+        write_atomic(path, &json)
     }
 
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(json)
+        let stripped = json.strip_prefix('\u{feff}').unwrap_or(json);
+        serde_json::from_str(stripped)
     }
 
     pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {
@@ -177,15 +210,13 @@ impl SundaePrefs {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<(), std::io::Error> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let json = self.to_json_pretty().map_err(std::io::Error::other)?;
-        fs::write(path, json)
+        write_atomic(path, &json)
     }
 
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(json)
+        let stripped = json.strip_prefix('\u{feff}').unwrap_or(json);
+        serde_json::from_str(stripped)
     }
 
     pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {

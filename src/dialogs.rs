@@ -113,7 +113,7 @@ pub fn package_detail_overlay() -> impl IntoElement {
 fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
     let install_cmd = pkg.install_command();
     let install_cmd_copy = install_cmd.clone();
-    let pkg_name_for_install = pkg.name.clone();
+    let pkg_target_for_install = pkg.install_target();
     let pkg_name_for_check = pkg.name.clone();
     let pkg_name_for_label = pkg.name.clone();
     let cancel = || store::close_package_detail();
@@ -323,7 +323,7 @@ fn package_detail_content(pkg: PackageManifest) -> impl IntoElement {
                         },
                         move || {
                             store::close_package_detail();
-                            store::enqueue_op(ScoopOp::Install(pkg_name_for_install.clone()));
+                            store::enqueue_op(ScoopOp::Install(pkg_target_for_install.clone()));
                         },
                     )),
             ),

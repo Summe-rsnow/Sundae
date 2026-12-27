@@ -22,12 +22,45 @@ use crate::ui::{
 /// Unified bottom-pinning tolerance shared by native `List::follow_end` and `on_scroll`.
 const FOLLOW_END_THRESHOLD_PX: f32 = 24.0;
 
+/// Determines whether an `on_scroll` event should keep `auto_follow` pinned at the tail.
+pub(crate) fn should_keep_auto_follow(
+    at_bottom: bool,
+    y: f32,
+    prev_y: f32,
+    max_scroll: f32,
+    prev_max: f32,
+    trimmed_recently: bool,
+) -> bool {
+    if at_bottom {
+        return true;
+    }
+    // When front lines were trimmed (>2,500 line cap), `max_scroll` may shrink and clamp `y`
+    // downward before `follow_end` settles at the tail; keep following unless the user scrolled
+    // further away from the bottom (user drag start already clears `trimmed_recently`).
+    if trimmed_recently {
+        if y >= prev_y - 0.5 {
+            return true;
+        }
+        if max_scroll < prev_max - 0.5 {
+            let prev_dist = (prev_max - prev_y).max(0.0);
+            let curr_dist = (max_scroll - y).max(0.0);
+            if curr_dist <= prev_dist + 2.0 {
+                return true;
+            }
+        }
+    }
+    max_scroll > prev_max + 0.5 && y >= prev_y - 0.5
+}
+
 /// Collapsible terminal output panel mounted at the bottom of the workspace.
 pub fn terminal_drawer() -> impl IntoElement {
     let list_ref = element_ref();
     let auto_follow = signal(true);
     let unseen_count = signal(0_usize);
     let prev_log_seq = stored(untracked(store::log_seq));
+    let prev_trim_seq = stored(untracked(store::log_trim_seq));
+    let trim_settle_until = stored(Option::<Instant>::None);
+    let pending_jump_bottom = stored(false);
     let suppress_scroll_until = stored(Option::<Instant>::None);
     let last_scroll_y = stored(0.0_f32);
     let last_max_scroll = stored(0.0_f32);
@@ -35,14 +68,22 @@ pub fn terminal_drawer() -> impl IntoElement {
     // Follow tail only when `auto_follow` is true; preserve user scroll position otherwise (§06).
     effect(move || {
         let seq = store::log_seq();
+        let trim_seq = store::log_trim_seq();
         let count = store::log_count();
         let prev = prev_log_seq.replace(seq);
+        let prev_trim = prev_trim_seq.replace(trim_seq);
         if count == 0 {
             auto_follow.set(true);
             unseen_count.set(0);
+            pending_jump_bottom.replace(false);
+            trim_settle_until.replace(None);
+            suppress_scroll_until.replace(None);
             last_scroll_y.replace(0.0);
             last_max_scroll.replace(0.0);
             return;
+        }
+        if trim_seq != prev_trim && auto_follow.get_untracked() {
+            trim_settle_until.replace(Some(Instant::now() + Duration::from_millis(250)));
         }
         let added = seq.saturating_sub(prev) as usize;
         if added == 0 {
@@ -58,7 +99,8 @@ pub fn terminal_drawer() -> impl IntoElement {
     let jump_to_bottom = move || {
         auto_follow.set(true);
         unseen_count.set(0);
-        suppress_scroll_until.replace(Some(Instant::now() + Duration::from_millis(80)));
+        pending_jump_bottom.replace(true);
+        suppress_scroll_until.replace(Some(Instant::now() + Duration::from_millis(200)));
         list_ref.scroll_to_end(false);
     };
 
@@ -193,7 +235,9 @@ pub fn terminal_drawer() -> impl IntoElement {
                             ),
                     )
                     .on_scroll_drag_start(move |_: &Point<Points>| {
+                        pending_jump_bottom.replace(false);
                         suppress_scroll_until.replace(None);
+                        trim_settle_until.replace(None);
                     })
                     .on_scroll(move |e: &ScrollEvent| {
                         let y = e.offset.y.0;
@@ -201,29 +245,39 @@ pub fn terminal_drawer() -> impl IntoElement {
                         let prev_y = last_scroll_y.replace(y);
                         let prev_max = last_max_scroll.replace(max_scroll);
 
-                        if suppress_scroll_until
-                            .get()
-                            .is_some_and(|until| Instant::now() < until)
-                        {
-                            return;
-                        }
+                        let now = Instant::now();
                         let at_bottom =
                             max_scroll <= 4.0 || y >= max_scroll - FOLLOW_END_THRESHOLD_PX;
                         if at_bottom {
+                            pending_jump_bottom.replace(false);
+                            suppress_scroll_until.replace(None);
                             if !auto_follow.get_untracked() {
                                 auto_follow.set(true);
                             }
                             if unseen_count.get_untracked() > 0 {
                                 unseen_count.set(0);
                             }
-                        } else if auto_follow.get_untracked() {
-                            // Only detach auto-follow when the user actually moved upward (or
-                            // scrolled without content growth); ignore transient frames where
-                            // appended log lines grew `max_scroll` right before `follow_end`
-                            // settles at the new bottom.
-                            let content_grew_without_scroll_up =
-                                max_scroll > prev_max + 0.5 && y >= prev_y - 0.5;
-                            if !content_grew_without_scroll_up {
+                            return;
+                        }
+                        if pending_jump_bottom.get()
+                            && suppress_scroll_until
+                                .get()
+                                .is_some_and(|until| now < until)
+                        {
+                            return;
+                        }
+                        pending_jump_bottom.replace(false);
+                        if auto_follow.get_untracked() {
+                            let trimmed_recently =
+                                trim_settle_until.get().is_some_and(|until| now < until);
+                            if !should_keep_auto_follow(
+                                false,
+                                y,
+                                prev_y,
+                                max_scroll,
+                                prev_max,
+                                trimmed_recently,
+                            ) {
                                 auto_follow.set(false);
                             }
                         }
@@ -310,4 +364,37 @@ pub fn terminal_drawer() -> impl IntoElement {
                     },
                 )),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_keep_auto_follow;
+
+    #[test]
+    fn auto_follow_stays_pinned_when_buffer_trims_front_lines() {
+        // After draining 500 lines from >2500 buffer, `max_scroll` shrinks and `y` clamps
+        // downward while keeping distance from bottom intact.
+        assert!(should_keep_auto_follow(
+            false, 760.0, 960.0, 800.0, 1000.0, true
+        ));
+        // Also stays pinned when `y` stays flat while `max_scroll` shrinks right after trim.
+        assert!(should_keep_auto_follow(
+            false, 900.0, 900.0, 950.0, 1000.0, true
+        ));
+        // Without a trim event, non-growing `max_scroll` away from bottom detaches follow.
+        assert!(!should_keep_auto_follow(
+            false, 760.0, 960.0, 800.0, 1000.0, false
+        ));
+        assert!(!should_keep_auto_follow(
+            false, 900.0, 900.0, 950.0, 1000.0, false
+        ));
+        // Scrolling upward (increasing distance from bottom) detaches follow even right after a trim.
+        assert!(!should_keep_auto_follow(
+            false, 800.0, 900.0, 950.0, 1000.0, true
+        ));
+        // At bottom always stays pinned.
+        assert!(should_keep_auto_follow(
+            true, 950.0, 950.0, 950.0, 1000.0, false
+        ));
+    }
 }

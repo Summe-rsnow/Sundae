@@ -12,10 +12,10 @@ use bento::motion::{
 };
 use bento::shell::{
     WindowProgressState, autostart_tray_item, bind_aux_navigation, bind_close_handler,
-    clear_window_progress, close_behavior_submenu, confirm_close_dialog, remember_window_placement,
-    restore_and_focus_window, set_window_progress, title_bar_autostart_toggle,
-    title_bar_brand_clickable, title_bar_right_with_theme, title_bar_shell,
-    toggle_window_fullscreen,
+    clear_window_progress, close_behavior_submenu, confirm_close_dialog, register_quit_cleanup,
+    remember_window_placement, restore_and_focus_window, set_window_progress,
+    title_bar_autostart_toggle, title_bar_brand_clickable, title_bar_right_with_theme,
+    title_bar_shell, toggle_window_fullscreen,
 };
 use nsh_base::{button as base_button, theme};
 use nsh_core::element::desktop::{MenuItem, Tray, WindowRef, current_window, quit, set_tray, tray};
@@ -39,9 +39,11 @@ pub fn screen() -> impl IntoElement {
     let discover_search_ref = element_ref();
     let installed_search_ref = element_ref();
 
-    // Background task poller & floating toast auto-dismiss effect
+    // Background task poller, quit cleanup & floating toast auto-dismiss effect
     store::start_task_poller();
     store::notices().install_auto_dismiss();
+    register_quit_cleanup(store::shutdown_task_queue);
+    cleanup(store::shutdown_task_queue);
 
     let any_dialog_open = move || {
         close_confirm_open.get()
