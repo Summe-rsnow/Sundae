@@ -2,7 +2,7 @@
 
 ## 1. Product Purpose & Targets
 
-**Sundae** is a native desktop GUI package manager for [Scoop](https://scoop.sh/), built on **Native Shell (NSH 0.11.1)** and **Bento v2.2.3** (`bento::motion` / Motion 2.1, `bento::keymap`, semantic surface/control/border/text roles).
+**Sundae** is a native desktop GUI package manager for [Scoop](https://scoop.sh/), built on **Native Shell (NSH 0.11.1)** and **Bento v2.2.5** (`bento::motion` / Motion 2.1, `bento::keymap`, semantic surface/control/border/text roles).
 
 - **Primary target**: Windows desktop (`minSize: 880x600`, native hidden 48px title bar, system tray, keyboard-first desktop pointer controls).
 - **Secondary compatibility**: macOS and Linux desktop builds compile cleanly (with Scoop-absent empty/guidance state when `~/scoop` is not present).
@@ -68,7 +68,7 @@ All colors in presentation code are consumed strictly via `nsh_base::theme()` (a
 
 ## 4. Component Ledger (M4 Verified)
 
-Audit scope: all Bento components consumed by `Sundae/src/`, all Sundae app-local views/widgets, and all direct `nsh_base` / `nsh_core` UI calls (`reuse` = adopt Bento M2/M3 directly; `migrate` = updated Sundae local view/widget in M4 to Bento v2.2.3 semantic roles + Motion 2.1; `keep` = retain direct primitive/asset with rationale; `n/a` = non-visual OS/system API).
+Audit scope: all Bento components consumed by `Sundae/src/`, all Sundae app-local views/widgets, and all direct `nsh_base` / `nsh_core` UI calls (`reuse` = adopt Bento M2/M3 directly; `migrate` = updated Sundae local view/widget in M4 to Bento v2.2.5 semantic roles + Motion 2.1; `keep` = retain direct primitive/asset with rationale; `n/a` = non-visual OS/system API).
 
 ### 4.1 Bento Components Used
 
