@@ -17,9 +17,10 @@ pub use actions::{
     check_for_updates, clear_logs, close_package_detail, close_remove_bucket_confirm,
     close_uninstall_confirm, copy_to_clipboard, dismiss_top_dialog, load, navigate_back,
     open_package_detail, refresh_all, reload_scoop_config, request_pending_search_focus,
-    request_remove_bucket, request_uninstall, save_scoop_config, set_about_open, set_bucket_filter,
-    set_close_behavior, set_installed_filter, set_installed_filter_mode, set_route,
-    set_search_query, set_terminal_open, set_theme_mode, toggle_hold, toggle_terminal,
+    request_remove_bucket, request_uninstall, save_scoop_config, save_scoop_config_with_callback,
+    set_about_open, set_bucket_filter, set_close_behavior, set_installed_filter,
+    set_installed_filter_mode, set_route, set_search_query, set_terminal_open, set_theme_mode,
+    toggle_hold, toggle_terminal,
 };
 pub use getters::{
     InstalledEntry, about_open, active_route, bucket_count, bucket_filter, bucket_package_count,

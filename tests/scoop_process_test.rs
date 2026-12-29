@@ -115,12 +115,46 @@ fn test_scoop_name_and_bucket_url_validation_rejects_injection() {
         "https://example.com/b'foo",
         "-oProxyCommand=calc",
         r"C:\nonexistent_sundae_bucket_dir_xyz",
+        "https://example.com/b\u{2018}foo",
+        "https://example.com/b\u{2019};calc",
+        "https://example.com/b\u{201A}foo",
+        "https://example.com/b\u{201B}foo",
+        r"\\server\share\bucket",
+        "//server/share/bucket",
+        r"\\?\UNC\server\share\bucket",
+        r"\/server\share\bucket",
     ] {
         assert!(
             validate_bucket_url(invalid_url).is_err(),
             "{invalid_url:?} must be rejected"
         );
     }
+}
+
+#[test]
+fn test_encoded_powershell_script_escapes_curly_quotes_in_ps1_path() {
+    use base64::Engine;
+
+    let ps1 = Path::new("C:\\Users\\O\u{2019}Brien;calc\\scoop.ps1");
+    let encoded = encode_powershell_script_for_ps1(ps1, &["install".into(), "git".into()]);
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .expect("valid base64");
+    let units: Vec<u16> = raw
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let script = String::from_utf16(&units).expect("valid utf-16le");
+    assert!(
+        !script.contains('\u{2019}'),
+        "raw curly quote leaked: {script}"
+    );
+    assert!(
+        script.contains("$('C:\\Users\\O' + [string][char]0x2019 + 'Brien;calc\\scoop.ps1')"),
+        "expected hardened subexpression quoting, got: {script}"
+    );
 }
 
 #[test]

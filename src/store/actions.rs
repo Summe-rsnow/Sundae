@@ -178,10 +178,16 @@ pub fn toggle_hold(app: &InstalledApp) {
 /// Persists Scoop configuration off the UI thread and updates store state on success.
 /// Refuses to overwrite `~/.config/scoop/config.json` when initial loading hit a parse/read error.
 pub fn save_scoop_config(cfg: ScoopConfig) {
+    save_scoop_config_with_callback(cfg, |_| {});
+}
+
+/// Persists Scoop configuration off the UI thread and invokes `on_done(succeeded)` on the UI thread.
+pub fn save_scoop_config_with_callback(cfg: ScoopConfig, on_done: impl FnOnce(bool) + 'static) {
     if let Some(err) = scoop_config_error_sig().get_untracked().0 {
         notices().notify_bad(format!(
             "当前 Scoop 配置文件无法解析，已拒绝覆盖保存以防丢失原有字段：{err}"
         ));
+        on_done(false);
         return;
     }
     spawn(async move {
@@ -191,12 +197,15 @@ pub fn save_scoop_config(cfg: ScoopConfig) {
             Ok(Ok(())) => {
                 set_scoop_config(cfg);
                 notices().notify_ok("Scoop 配置已保存并生效");
+                on_done(true);
             }
             Ok(Err(err)) => {
                 notices().notify_bad(format!("保存配置失败：{err}"));
+                on_done(false);
             }
             Err(err) => {
                 notices().notify_bad(format!("保存配置任务异常：{err}"));
+                on_done(false);
             }
         }
     });

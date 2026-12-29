@@ -7,6 +7,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
+/// Strips a leading UTF-8 BOM (`\u{feff}`) emitted by Windows PowerShell 5.1 / editors.
+pub(crate) fn strip_utf8_bom(json: &str) -> &str {
+    json.strip_prefix('\u{feff}').unwrap_or(json)
+}
+
 /// Atomically writes `content` to `path` via a sibling temporary file and rename.
 pub(crate) fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
@@ -142,8 +147,7 @@ impl ScoopConfig {
     }
 
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        let stripped = json.strip_prefix('\u{feff}').unwrap_or(json);
-        serde_json::from_str(stripped)
+        serde_json::from_str(strip_utf8_bom(json))
     }
 
     pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {
@@ -215,8 +219,7 @@ impl SundaePrefs {
     }
 
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        let stripped = json.strip_prefix('\u{feff}').unwrap_or(json);
-        serde_json::from_str(stripped)
+        serde_json::from_str(strip_utf8_bom(json))
     }
 
     pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {

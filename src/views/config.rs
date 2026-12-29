@@ -18,6 +18,11 @@ pub fn config_view() -> impl IntoElement {
 
     let initial = untracked(store::scoop_config);
     let dirty = signal(false);
+    let edit_gen = stored(0_u64);
+    let mark_dirty = move || {
+        edit_gen.replace(edit_gen.get().wrapping_add(1));
+        dirty.set(true);
+    };
     let proxy_input = signal(initial.proxy.unwrap_or_default());
     let token_input = signal(initial.gh_token.unwrap_or_default());
     let repo_input = signal(initial.scoop_repo);
@@ -94,8 +99,12 @@ pub fn config_view() -> impl IntoElement {
         cfg.use_sqlite_cache = sqlite_cache.get_untracked();
         cfg.ignore_running_processes = ignore_running.get_untracked();
 
-        dirty.set(false);
-        store::save_scoop_config(cfg);
+        let saved_gen = edit_gen.get();
+        store::save_scoop_config_with_callback(cfg, move |succeeded| {
+            if succeeded && edit_gen.get() == saved_gen {
+                dirty.set(false);
+            }
+        });
     };
 
     view()
@@ -196,7 +205,7 @@ pub fn config_view() -> impl IntoElement {
                                         move || proxy_input.get(),
                                         "代理地址 (例如 127.0.0.1:7890)",
                                         move |t| {
-                                            dirty.set(true);
+                                            mark_dirty();
                                             proxy_input.set(t.to_owned());
                                         },
                                     )
@@ -212,7 +221,7 @@ pub fn config_view() -> impl IntoElement {
                                             ButtonKind::Secondary,
                                             "直连 (none)",
                                             move || {
-                                                dirty.set(true);
+                                                mark_dirty();
                                                 proxy_input.set("none".to_owned());
                                             },
                                         ))
@@ -220,7 +229,7 @@ pub fn config_view() -> impl IntoElement {
                                             ButtonKind::Secondary,
                                             "系统代理 (default)",
                                             move || {
-                                                dirty.set(true);
+                                                mark_dirty();
                                                 proxy_input.set("default".to_owned());
                                             },
                                         ))
@@ -228,7 +237,7 @@ pub fn config_view() -> impl IntoElement {
                                             ButtonKind::Secondary,
                                             "本地 7890 端口",
                                             move || {
-                                                dirty.set(true);
+                                                mark_dirty();
                                                 proxy_input.set("127.0.0.1:7890".to_owned());
                                             },
                                         )),
@@ -247,7 +256,7 @@ pub fn config_view() -> impl IntoElement {
                                         move || token_input.get(),
                                         "ghp_xxxxxxxxxxxx",
                                         move |t| {
-                                            dirty.set(true);
+                                            mark_dirty();
                                             token_input.set(t.to_owned());
                                         },
                                     )
@@ -274,7 +283,7 @@ pub fn config_view() -> impl IntoElement {
                                 "启用 Aria2 多线程下载",
                                 None,
                                 move |next| {
-                                    dirty.set(true);
+                                    mark_dirty();
                                     aria2_enabled.set(next);
                                 },
                             ),
@@ -295,7 +304,7 @@ pub fn config_view() -> impl IntoElement {
                                             move || aria2_split.get(),
                                             "分块并发数 (默认 5)",
                                             move |t| {
-                                                dirty.set(true);
+                                                mark_dirty();
                                                 aria2_split_error.set(None);
                                                 aria2_split.set(t.to_owned());
                                             },
@@ -338,7 +347,7 @@ pub fn config_view() -> impl IntoElement {
                                         move || repo_input.get(),
                                         "https://github.com/ScoopInstaller/Scoop",
                                         move |t| {
-                                            dirty.set(true);
+                                            mark_dirty();
                                             repo_input.set(t.to_owned());
                                         },
                                     )
@@ -353,7 +362,7 @@ pub fn config_view() -> impl IntoElement {
                                             ButtonKind::Secondary,
                                             "官方 GitHub 原版",
                                             move || {
-                                                dirty.set(true);
+                                                mark_dirty();
                                                 repo_input.set(
                                                     "https://github.com/ScoopInstaller/Scoop"
                                                         .to_owned(),
@@ -364,7 +373,7 @@ pub fn config_view() -> impl IntoElement {
                                             ButtonKind::Secondary,
                                             "Gitee 镜像加速",
                                             move || {
-                                                dirty.set(true);
+                                                mark_dirty();
                                                 repo_input.set(
                                                     "https://gitee.com/scoop-installer/scoop"
                                                         .to_owned(),
@@ -394,7 +403,7 @@ pub fn config_view() -> impl IntoElement {
                                                     move || branch_input.get(),
                                                     "master",
                                                     move |t| {
-                                                        dirty.set(true);
+                                                        mark_dirty();
                                                         branch_input.set(t.to_owned());
                                                     },
                                                 )
@@ -406,7 +415,7 @@ pub fn config_view() -> impl IntoElement {
                                             ButtonKind::Secondary,
                                             "master (稳定)",
                                             move || {
-                                                dirty.set(true);
+                                                mark_dirty();
                                                 branch_input.set("master".to_owned());
                                             },
                                         ))
@@ -414,7 +423,7 @@ pub fn config_view() -> impl IntoElement {
                                             ButtonKind::Secondary,
                                             "develop (预览)",
                                             move || {
-                                                dirty.set(true);
+                                                mark_dirty();
                                                 branch_input.set("develop".to_owned());
                                             },
                                         )),
@@ -438,7 +447,7 @@ pub fn config_view() -> impl IntoElement {
                                 "启用 SQLite 缓存",
                                 None,
                                 move |next| {
-                                    dirty.set(true);
+                                    mark_dirty();
                                     sqlite_cache.set(next);
                                 },
                             ),
@@ -451,7 +460,7 @@ pub fn config_view() -> impl IntoElement {
                                 "忽略运行中进程",
                                 None,
                                 move |next| {
-                                    dirty.set(true);
+                                    mark_dirty();
                                     ignore_running.set(next);
                                 },
                             ),

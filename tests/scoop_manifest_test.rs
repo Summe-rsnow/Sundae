@@ -77,3 +77,11 @@ fn test_manifest_parse_invalid_json() {
     let result = PackageManifest::from_json("bad", "main", "{ not valid json");
     assert!(result.is_err());
 }
+
+#[test]
+fn test_manifest_parse_strips_utf8_bom() {
+    let bom = "\u{feff}{\"version\":\"3.1.0\",\"description\":\"BOM manifest\"}";
+    let manifest = PackageManifest::from_json("bom-tool", "main", bom).expect("BOM must parse");
+    assert_eq!(manifest.version, "3.1.0");
+    assert_eq!(manifest.description, "BOM manifest");
+}

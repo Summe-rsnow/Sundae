@@ -1,3 +1,4 @@
+use crate::scoop::config::strip_utf8_bom;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -28,7 +29,7 @@ struct RawManifest {
 
 impl PackageManifest {
     pub fn from_json(name: &str, bucket: &str, json_str: &str) -> Result<Self, serde_json::Error> {
-        let raw: RawManifest = serde_json::from_str(json_str)?;
+        let raw: RawManifest = serde_json::from_str(strip_utf8_bom(json_str))?;
 
         let version = raw.version.unwrap_or_else(|| "Unknown".to_string());
         let description = match raw.description {

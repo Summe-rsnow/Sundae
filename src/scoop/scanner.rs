@@ -62,15 +62,24 @@ impl SearchIndex {
     }
 
     pub fn find_in_bucket(&self, name: &str, bucket: Option<&str>) -> Option<&PackageManifest> {
-        if let Some(b) = bucket.filter(|b| !b.is_empty())
-            && let Some(found) = self
+        if let Some(b) = bucket.filter(|b| !b.is_empty()) {
+            return self
                 .packages
                 .iter()
-                .find(|p| p.name.eq_ignore_ascii_case(name) && p.bucket.eq_ignore_ascii_case(b))
-        {
-            return Some(found);
+                .find(|p| p.name.eq_ignore_ascii_case(name) && p.bucket.eq_ignore_ascii_case(b));
         }
-        self.find(name)
+        // Only match when unambiguous across buckets so apps without bucket metadata
+        // never cross-match an unrelated same-name package in another bucket.
+        let mut matches = self
+            .packages
+            .iter()
+            .filter(|p| p.name.eq_ignore_ascii_case(name));
+        let first = matches.next()?;
+        if matches.next().is_some() {
+            None
+        } else {
+            Some(first)
+        }
     }
 
     pub fn search<'a>(

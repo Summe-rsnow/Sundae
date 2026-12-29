@@ -1,3 +1,4 @@
+use crate::scoop::config::strip_utf8_bom;
 use crate::scoop::env::ScoopEnv;
 use serde::Deserialize;
 use std::fs;
@@ -186,7 +187,8 @@ impl InstalledManager {
                 let p = dir.join(name);
                 if p.exists()
                     && let Ok(content) = fs::read_to_string(&p)
-                    && let Ok(val) = serde_json::from_str::<serde_json::Value>(&content)
+                    && let Ok(val) =
+                        serde_json::from_str::<serde_json::Value>(strip_utf8_bom(&content))
                 {
                     if val.get("hold").and_then(|h| h.as_bool()) == Some(true) {
                         is_held = true;
@@ -242,7 +244,7 @@ impl InstalledManager {
 
     fn extract_version(manifest_path: &Path) -> Option<String> {
         let content = fs::read_to_string(manifest_path).ok()?;
-        let parsed: MinimalManifest = serde_json::from_str(&content).ok()?;
+        let parsed: MinimalManifest = serde_json::from_str(strip_utf8_bom(&content)).ok()?;
         parsed.version
     }
 
@@ -259,12 +261,13 @@ impl InstalledManager {
             let p = app_path.join(fname);
             if p.exists() {
                 let content = fs::read_to_string(&p)?;
-                let mut val: serde_json::Value = serde_json::from_str(&content).map_err(|e| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        format!("解析 {} 失败: {e}", p.display()),
-                    )
-                })?;
+                let mut val: serde_json::Value = serde_json::from_str(strip_utf8_bom(&content))
+                    .map_err(|e| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            format!("解析 {} 失败: {e}", p.display()),
+                        )
+                    })?;
                 if let Some(obj) = val.as_object_mut() {
                     if hold {
                         obj.insert("hold".to_string(), serde_json::Value::Bool(true));

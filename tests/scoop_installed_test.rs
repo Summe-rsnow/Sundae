@@ -2,7 +2,7 @@ use nsh_app_sundae::scoop::env::ScoopEnv;
 use nsh_app_sundae::scoop::installed::{AppInstallStatus, InstalledManager};
 use nsh_app_sundae::scoop::manifest::PackageManifest;
 use nsh_app_sundae::scoop::scanner::SearchIndex;
-use nsh_app_sundae::scoop::updates::UpdatesManager;
+use nsh_app_sundae::scoop::updates::{UpdatesManager, is_newer_version};
 use std::fs;
 
 #[test]
@@ -151,6 +151,67 @@ fn test_set_hold_flag_surfaces_missing_and_corrupt_errors() {
     let parse_err = InstalledManager::set_hold_flag(&temp_dir, true)
         .expect_err("malformed install.json must return InvalidData error");
     assert_eq!(parse_err.kind(), std::io::ErrorKind::InvalidData);
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_installed_bom_and_version_ordering_and_bucket_isolation() {
+    let temp_dir = std::env::temp_dir().join("sundae_test_bom_and_updates");
+    let _ = fs::remove_dir_all(&temp_dir);
+
+    let app_cur = temp_dir.join("apps").join("bomapp").join("current");
+    fs::create_dir_all(&app_cur).unwrap();
+    fs::write(
+        app_cur.join("manifest.json"),
+        "\u{feff}{\"version\":\"2.10.0\"}",
+    )
+    .unwrap();
+    fs::write(
+        app_cur.join("install.json"),
+        "\u{feff}{\"bucket\":\"custom\",\"hold\":false}",
+    )
+    .unwrap();
+
+    let env = ScoopEnv::from_root(temp_dir.clone());
+    let installed = InstalledManager::scan_installed(&env);
+    assert_eq!(installed.len(), 1);
+    assert_eq!(installed[0].version, "2.10.0");
+    assert_eq!(installed[0].bucket.as_deref(), Some("custom"));
+    assert!(InstalledManager::set_hold_flag(&app_cur, true).unwrap());
+    assert!(InstalledManager::scan_installed(&env)[0].is_held());
+
+    // Ordering-aware version comparison prevents downgrade prompts.
+    assert!(is_newer_version("1.2.0", "1.10.0"));
+    assert!(is_newer_version("1.0.0-rc1", "1.0.0"));
+    assert!(is_newer_version("v1.0.0", "v1.0.1"));
+    assert!(!is_newer_version("2.45.0", "2.44.0"));
+    assert!(!is_newer_version("1.0.0", "1.0.0-rc1"));
+    assert!(!is_newer_version("1.0", "1.0.0"));
+    assert!(!is_newer_version("Unknown", "1.0.0"));
+    assert!(!is_newer_version("1.0.0", "Unknown"));
+
+    // Bucket mismatch must never cross-match another bucket's same-name package.
+    let mk_pkg = |name: &str, bucket: &str, ver: &str| PackageManifest {
+        name: name.to_owned(),
+        bucket: bucket.to_owned(),
+        version: ver.to_owned(),
+        description: String::new(),
+        homepage: String::new(),
+        license: String::new(),
+        license_url: None,
+        bins: vec![],
+        depends: vec![],
+        notes: vec![],
+    };
+    let index = SearchIndex::new(vec![
+        mk_pkg("bomapp", "main", "9.9.9"),
+        mk_pkg("dup", "main", "1.0.0"),
+        mk_pkg("dup", "extras", "2.0.0"),
+    ]);
+    assert!(index.find_in_bucket("bomapp", Some("custom")).is_none());
+    assert!(index.find_in_bucket("dup", None).is_none());
+    assert!(UpdatesManager::check_updates(&installed, &index).is_empty());
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
