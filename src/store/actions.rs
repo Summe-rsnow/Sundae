@@ -82,9 +82,10 @@ fn spawn_scan_for_env(env: Option<ScoopEnv>, next_seq: u64) {
 pub fn load() {
     bento::shell::init_autostart("com.xcmm.sundae", Some("Sundae"));
     super::keymap::load_persisted_keymap();
-    let scan_seq = begin_scan_pending();
 
+    // Defer signal writes out of the root component body (NSH 0.12.0 debug warning).
     spawn(async move {
+        let scan_seq = begin_scan_pending();
         let loaded = blocking(|| {
             let env = ScoopEnv::detect();
             let is_missing = !env.is_installed();

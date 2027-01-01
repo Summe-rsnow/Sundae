@@ -3,6 +3,7 @@
 //! preferences (`CloseBehavior`), and Bento desktop Keymap rebinding/conflict/reset UI.
 
 use bento::keymap::KeymapScope;
+use nsh_core::element::linked_signal;
 use nsh_core::prelude::*;
 
 use crate::store;
@@ -16,37 +17,23 @@ use crate::ui::{
 pub fn config_view() -> impl IntoElement {
     cleanup(|| store::set_keymap_recording(false));
 
-    let initial = untracked(store::scoop_config);
     let dirty = signal(false);
     let edit_gen = stored(0_u64);
     let mark_dirty = move || {
         edit_gen.replace(edit_gen.get().wrapping_add(1));
         dirty.set(true);
     };
-    let proxy_input = signal(initial.proxy.unwrap_or_default());
-    let token_input = signal(initial.gh_token.unwrap_or_default());
-    let repo_input = signal(initial.scoop_repo);
-    let branch_input = signal(initial.scoop_branch);
-    let aria2_enabled = signal(initial.aria2_enabled);
-    let aria2_split = signal(initial.aria2_split.to_string());
+    // Seed draft fields with `linked_signal` so async config loads, reloads, and saves
+    // sync automatically without an `effect` writing signals (NSH 0.12.0).
+    let proxy_input = linked_signal(|| store::scoop_config().proxy.unwrap_or_default());
+    let token_input = linked_signal(|| store::scoop_config().gh_token.unwrap_or_default());
+    let repo_input = linked_signal(|| store::scoop_config().scoop_repo);
+    let branch_input = linked_signal(|| store::scoop_config().scoop_branch);
+    let aria2_enabled = linked_signal(|| store::scoop_config().aria2_enabled);
+    let aria2_split = linked_signal(|| store::scoop_config().aria2_split.to_string());
     let aria2_split_error = signal(Option::<String>::None);
-    let sqlite_cache = signal(initial.use_sqlite_cache);
-    let ignore_running = signal(initial.ignore_running_processes);
-
-    // Sync asynchronously loaded config from `store::load()` before the user edits fields.
-    effect(move || {
-        let cfg = store::scoop_config();
-        if !dirty.get_untracked() {
-            proxy_input.set(cfg.proxy.unwrap_or_default());
-            token_input.set(cfg.gh_token.unwrap_or_default());
-            repo_input.set(cfg.scoop_repo);
-            branch_input.set(cfg.scoop_branch);
-            aria2_enabled.set(cfg.aria2_enabled);
-            aria2_split.set(cfg.aria2_split.to_string());
-            sqlite_cache.set(cfg.use_sqlite_cache);
-            ignore_running.set(cfg.ignore_running_processes);
-        }
-    });
+    let sqlite_cache = linked_signal(|| store::scoop_config().use_sqlite_cache);
+    let ignore_running = linked_signal(|| store::scoop_config().ignore_running_processes);
 
     let save = move || {
         if let Some(err) = store::scoop_config_error() {

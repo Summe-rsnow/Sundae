@@ -115,19 +115,32 @@ pub fn screen() -> impl IntoElement {
         close_confirm_open.set(true);
     });
 
-    // Mirror Scoop indexing and task-queue progress onto the OS taskbar / Dock
+    // Mirror Scoop indexing and task-queue progress onto the OS taskbar / Dock.
+    // Defer window commands out of the effect because NSH 0.12.0 updates `Target::Own`'s
+    // pre-mount command queue signal inside `desktop.rs` before the window mounts.
     let win_progress = win.clone();
-    effect(move || match store::taskbar_progress() {
-        store::TaskbarProgress::None => clear_window_progress(&win_progress),
-        store::TaskbarProgress::Indeterminate => {
-            set_window_progress(&win_progress, WindowProgressState::Indeterminate, None);
+    let progress_applied = stored(false);
+    effect(move || {
+        let progress = store::taskbar_progress();
+        if progress == store::TaskbarProgress::None && !progress_applied.get() {
+            return;
         }
-        store::TaskbarProgress::Normal(fraction) => {
-            set_window_progress(&win_progress, WindowProgressState::Normal, Some(fraction));
-        }
-        store::TaskbarProgress::Error => {
-            set_window_progress(&win_progress, WindowProgressState::Error, Some(1.0));
-        }
+        progress_applied.replace(progress != store::TaskbarProgress::None);
+        let win_task = win_progress.clone();
+        spawn(async move {
+            match progress {
+                store::TaskbarProgress::None => clear_window_progress(&win_task),
+                store::TaskbarProgress::Indeterminate => {
+                    set_window_progress(&win_task, WindowProgressState::Indeterminate, None);
+                }
+                store::TaskbarProgress::Normal(fraction) => {
+                    set_window_progress(&win_task, WindowProgressState::Normal, Some(fraction));
+                }
+                store::TaskbarProgress::Error => {
+                    set_window_progress(&win_task, WindowProgressState::Error, Some(1.0));
+                }
+            }
+        });
     });
     let win_progress_cleanup = win.clone();
     cleanup(move || clear_window_progress(&win_progress_cleanup));
