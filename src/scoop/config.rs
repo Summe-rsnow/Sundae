@@ -1,46 +1,16 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Strips a leading UTF-8 BOM (`\u{feff}`) emitted by Windows PowerShell 5.1 / editors.
 pub(crate) fn strip_utf8_bom(json: &str) -> &str {
     json.strip_prefix('\u{feff}').unwrap_or(json)
 }
 
-/// Atomically writes `content` to `path` via a sibling temporary file and rename.
+/// Atomically writes `content` to `path` via a sibling temporary file and atomic replace.
 pub(crate) fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-    if let Some(dir) = parent {
-        fs::create_dir_all(dir)?;
-    }
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("config.json");
-    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!(".{file_name}.{}.{}.tmp", std::process::id(), seq);
-    let tmp_path = match parent {
-        Some(dir) => dir.join(tmp_name),
-        None => PathBuf::from(tmp_name),
-    };
-
-    let write_res = (|| -> std::io::Result<()> {
-        let mut file = File::create(&tmp_path)?;
-        file.write_all(content.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp_path, path)
-    })();
-
-    if write_res.is_err() {
-        let _ = fs::remove_file(&tmp_path);
-    }
-    write_res
+    bento::fs::write_string_atomic(path, content)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
