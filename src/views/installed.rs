@@ -7,7 +7,7 @@ use bento::motion::{MotionToken, effective_duration_for};
 use nsh_base::button as base_button;
 use nsh_core::prelude::*;
 
-use crate::scoop::installed::{AppInstallStatus, open_directory, open_local_file};
+use crate::scoop::installed::AppInstallStatus;
 use crate::scoop::process::ScoopOp;
 use crate::store::{self, InstalledFilterMode};
 use crate::ui::{
@@ -405,25 +405,13 @@ pub fn installed_view(search_input_ref: ElementRef) -> impl IntoElement {
                                                 move || {
                                                     if let Some(e) = entry.get_untracked() {
                                                         let dir = e.app.path.clone();
+                                                        let answer =
+                                                            bento::shell::open_path_async(dir);
                                                         spawn(async move {
-                                                            match blocking(move || {
-                                                                open_directory(&dir)
-                                                            })
-                                                            .await
-                                                            {
-                                                                Ok(Ok(())) => {}
-                                                                Ok(Err(err)) => {
-                                                                    store::notices().notify_bad(
-                                                                        format!("无法打开目录：{err}"),
-                                                                    );
-                                                                }
-                                                                Err(err) => {
-                                                                    store::notices().notify_bad(
-                                                                        format!(
-                                                                            "打开目录任务异常：{err}"
-                                                                        ),
-                                                                    );
-                                                                }
+                                                            if let Err(err) = answer.await {
+                                                                store::notices().notify_bad(
+                                                                    format!("无法打开目录：{err}"),
+                                                                );
                                                             }
                                                         });
                                                     }
@@ -437,27 +425,30 @@ pub fn installed_view(search_input_ref: ElementRef) -> impl IntoElement {
                                                     if let Some(e) = entry.get_untracked() {
                                                         let manifest_path =
                                                             e.app.manifest_path.clone();
+                                                        let check_path = manifest_path.clone();
                                                         spawn(async move {
-                                                            let res = blocking(move || {
-                                                                if !manifest_path.exists() {
-                                                                    return Ok(false);
-                                                                }
-                                                                open_local_file(&manifest_path)
-                                                                    .map(|()| true)
+                                                            let exists = blocking(move || {
+                                                                check_path.exists()
                                                             })
                                                             .await;
-                                                            match res {
-                                                                Ok(Ok(true)) => {}
-                                                                Ok(Ok(false)) => {
+                                                            match exists {
+                                                                Ok(true) => {
+                                                                    if let Err(err) =
+                                                                        bento::shell::open_path_async(
+                                                                            manifest_path,
+                                                                        )
+                                                                        .await
+                                                                    {
+                                                                        store::notices().notify_bad(
+                                                                            format!(
+                                                                                "无法打开清单文件：{err}"
+                                                                            ),
+                                                                        );
+                                                                    }
+                                                                }
+                                                                Ok(false) => {
                                                                     store::notices().notify_warn(
                                                                         "未找到本地 manifest.json",
-                                                                    );
-                                                                }
-                                                                Ok(Err(err)) => {
-                                                                    store::notices().notify_bad(
-                                                                        format!(
-                                                                            "无法打开清单文件：{err}"
-                                                                        ),
                                                                     );
                                                                 }
                                                                 Err(err) => {
